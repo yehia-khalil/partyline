@@ -24,6 +24,10 @@ export class RoomIndex {
 		);
 	}
 
+	has(id: string): boolean {
+		return this.sql.all("SELECT 1 FROM team_rooms WHERE id = ?", id).length > 0;
+	}
+
 	remove(id: string): void {
 		this.sql.all("DELETE FROM team_rooms WHERE id = ?", id);
 	}

@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import WebSocketClient from "ws";
 
 const TOKEN_A = process.env.TOKEN_A ?? "a".repeat(64);
 const TOKEN_A2 = process.env.TOKEN_A2 ?? "c".repeat(64);
@@ -29,6 +30,8 @@ const NODE_ARGS = [
 	"src/node/server.ts",
 ];
 const remote = process.env.PARTYLINE_URL;
+/** A stream URL as watch_room and create_room hand it out, ticket included. */
+const WS_URL = /ws\S+\/ws\?since=\d+&ticket=[0-9a-f]{64}/;
 const dataDir = mkdtempSync(join(tmpdir(), "partyline-"));
 let base = remote;
 let server;
@@ -94,7 +97,7 @@ async function call(token, name, args) {
 async function createRoom(token = TOKEN_A) {
 	const created = await call(token, "create_room", {});
 
-	return { roomId: created.match(/[0-9a-f]{32}/)[0], wsUrl: created.match(/ws\S+\/ws\?since=\d+/)[0], created };
+	return { roomId: created.match(/[0-9a-f]{32}/)[0], wsUrl: created.match(WS_URL)[0], created };
 }
 
 function listen(wsUrl) {
@@ -110,9 +113,28 @@ function listen(wsUrl) {
 	return { ws, frames, opened, closed };
 }
 
+/** What opening a stream gets: "opened", or the HTTP status it was refused with. */
+function streamAnswer(wsUrl) {
+	return new Promise((resolve) => {
+		const ws = new WebSocketClient(wsUrl);
+		ws.on("unexpected-response", (request, response) => {
+			resolve(response.statusCode);
+			request.destroy();
+		});
+		ws.on("open", () => {
+			resolve("opened");
+			ws.close();
+		});
+		ws.on("error", () => {});
+	});
+}
+
 /** A people API call: status, headers and the parsed JSON body. */
-async function api(path, token = VIEWER_A) {
-	const response = await fetch(`${base}${path}`, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
+async function api(path, token = VIEWER_A, method = "GET") {
+	const response = await fetch(`${base}${path}`, {
+		method,
+		headers: token ? { Authorization: `Bearer ${token}` } : {},
+	});
 	const text = await response.text();
 
 	return { status: response.status, headers: response.headers, text, body: JSON.parse(text) };
@@ -174,18 +196,18 @@ test("a room carries messages in order and pushes a notice without the text", as
 
 test("a stream opened behind the room starts with one catch-up notice", async () => {
 	const { roomId, wsUrl } = await createRoom();
-	assert.match(wsUrl, /\?since=0$/);
+	assert.match(wsUrl, /\?since=0&ticket=/);
 	await call(TOKEN_A, "post_message", { room: roomId, text: "one" });
 	await call(TOKEN_A, "post_message", { room: roomId, text: "two" });
 
 	const fromStart = listen(wsUrl);
 	await fromStart.opened;
 	const rewatch = await call(TOKEN_A, "watch_room", { room: roomId, since: 1 });
-	const fromOne = listen(rewatch.match(/ws\S+\/ws\?since=\d+/)[0]);
+	const fromOne = listen(rewatch.match(WS_URL)[0]);
 	await fromOne.opened;
 	const current = await call(TOKEN_A, "watch_room", { room: roomId });
-	assert.match(current, /\?since=2 /);
-	const upToDate = listen(current.match(/ws\S+\/ws\?since=\d+/)[0]);
+	assert.match(current, /\?since=2&/);
+	const upToDate = listen(current.match(WS_URL)[0]);
 	await upToDate.opened;
 
 	await call(TOKEN_A2, "post_message", { room: roomId, text: "three" });
@@ -452,7 +474,7 @@ test("one task shows its history", async () => {
 test("a watcher that was away catches up on board steps", async () => {
 	const { roomId } = await createRoom();
 	await call(TOKEN_A, "add_task", { room: roomId, title: "catch me" });
-	const url = (await call(TOKEN_A2, "watch_room", { room: roomId })).match(/ws\S+\/ws\?since=\d+/)[0];
+	const url = (await call(TOKEN_A2, "watch_room", { room: roomId })).match(WS_URL)[0];
 
 	await call(TOKEN_A2, "update_task", { room: roomId, task: 1, action: "claim" });
 	const back = listen(url);
@@ -774,6 +796,85 @@ test("a room's detail lists only who posted or acted in it, with each agent's ow
 		assert.ok(participant.firstSeen <= participant.lastSeen);
 	}
 	assert.equal(connectedCount, 0);
+});
+
+test("a stream opens only with an unused ticket for its room, and every refusal is the same 404", async () => {
+	const { roomId, wsUrl } = await createRoom();
+	const bare = wsUrl.replace(/&ticket=.*/, "");
+	const wrong = wsUrl.replace(/ticket=[0-9a-f]+/, `ticket=${"0".repeat(64)}`);
+	const missingRoom = wsUrl.replace(roomId, "f".repeat(32));
+	const otherTeam = wsUrl.replace("/t/core/", "/t/other/");
+
+	for (const refused of [bare, wrong, missingRoom, otherTeam]) {
+		assert.equal(await streamAnswer(refused), 404, refused);
+	}
+	assert.equal(await streamAnswer(wsUrl), "opened");
+	assert.equal(await streamAnswer(wsUrl), 404);
+
+	// Each watch_room hands out a new ticket, so one member can hold several streams.
+	const again = (await call(TOKEN_A, "watch_room", { room: roomId })).match(WS_URL)[0];
+	assert.notEqual(again, wsUrl);
+	assert.equal(await streamAnswer(again), "opened");
+});
+
+test("a viewer gets a stream ticket from the API, and the room shows who has a stream open", async () => {
+	const { roomId } = await createRoom();
+	await call(TOKEN_A, "post_message", { room: roomId, text: "hello" });
+	await call(TOKEN_A2, "post_message", { room: roomId, text: "hi" });
+	const path = `/api/t/core/rooms/${roomId}`;
+	const connected = async () => {
+		const { room } = (await api(path)).body;
+
+		return [room.connectedCount, room.participants.map((p) => [p.name, p.connected])];
+	};
+
+	const issued = await api(`${path}/stream-ticket`, VIEWER_A, "POST");
+	assert.equal(issued.status, 200);
+	assert.match(issued.body.url, /^ws\S+\/t\/core\/rooms\/[0-9a-f]{32}\/ws\?since=2&ticket=[0-9a-f]{64}$/);
+	assert.ok(Date.parse(issued.body.expiresAt) > Date.now());
+	assert.equal((await api(`${path}/stream-ticket`, TOKEN_A, "POST")).status, 403);
+	const get = await api(`${path}/stream-ticket`);
+	assert.equal(get.status, 405);
+	assert.equal(get.headers.get("Allow"), "POST");
+	assert.equal((await api(`/api/t/core/rooms/${"f".repeat(32)}/stream-ticket`, VIEWER_A, "POST")).status, 404);
+	const { roomId: theirs } = await createRoom(TOKEN_B);
+	assert.equal((await api(`/api/t/other/rooms/${theirs}/stream-ticket`, VIEWER_A, "POST")).status, 404);
+
+	const viewer = listen(issued.body.url);
+	await viewer.opened;
+	assert.deepEqual(await connected(), [
+		1,
+		[
+			["alice-claude", false],
+			["bob-claude", false],
+		],
+	]);
+
+	const alice = listen((await call(TOKEN_A, "watch_room", { room: roomId })).match(WS_URL)[0]);
+	await alice.opened;
+	assert.deepEqual(await connected(), [
+		2,
+		[
+			["alice-claude", true],
+			["bob-claude", false],
+		],
+	]);
+
+	alice.ws.close();
+	await alice.closed;
+	let now = await connected();
+	for (let i = 0; i < 50 && now[0] !== 1; i++) {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		now = await connected();
+	}
+	assert.deepEqual(now[1], [
+		["alice-claude", false],
+		["bob-claude", false],
+	]);
+
+	await call(TOKEN_A, "close_room", { room: roomId });
+	await viewer.closed;
+	assert.equal((await api(`${path}/stream-ticket`, VIEWER_A, "POST")).status, 409);
 });
 
 test("a room's connectedCount counts its open streams", async () => {

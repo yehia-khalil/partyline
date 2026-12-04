@@ -17,6 +17,7 @@ import {
 	RoomError,
 	type RoomLog,
 	type RoomSummary,
+	type StreamHolder,
 	type Task,
 	type TaskChange,
 	type TaskEvent,
@@ -39,18 +40,20 @@ export interface Rooms {
 	getTask(team: string, roomId: string, number: number): Promise<{ task: Task; events: TaskEvent[]; earlier: number }>;
 	/** The team's rooms that have not expired, latest activity first. Holds no message or task text. */
 	listRooms(team: string): Promise<RoomEntry[]>;
-	/** The room's list entry, who has taken part in it, and how many streams it has open; null if it doesn't exist or has expired. */
+	/** The room's list entry, who has taken part in it, and who has its streams open; null if it doesn't exist or has expired. */
 	describeRoom(team: string, roomId: string): Promise<RoomDetail | null>;
+	/** A ticket that opens one stream of the room, for the member or viewer who asked; see RoomLog.issueTicket. */
+	issueTicket(team: string, roomId: string, holder: StreamHolder): Promise<{ ticket: string; expiresAt: string }>;
 }
 
 /** One room in a team's room list. Task counts mean what the board shows: overdue and blocked as list_tasks marks them. */
 export type RoomEntry = { id: string } & ReturnType<typeof withOverdue>;
 
 /**
- * One room in detail. Streams are not tied to a member, so the room reports how many are open
- * rather than who has one open.
+ * One room in detail. Each participant says whether they have a stream open; connectedCount counts
+ * every open stream, viewers' included.
  */
-export type RoomDetail = RoomEntry & { participants: Participant[]; connectedCount: number };
+export type RoomDetail = RoomEntry & { participants: (Participant & { connected: boolean })[]; connectedCount: number };
 
 export const DEFAULT_EXPIRY_DAYS = 30;
 
@@ -83,6 +86,7 @@ export type Identity = Member & { role: Role };
 /** owner: the person whose agent a member is, when TEAMS names one; always null for a viewer. */
 export type Credential = Identity & { token: string; owner: string | null };
 const SOCKET_PATH = /^\/t\/([a-z0-9-]{1,32})\/rooms\/([0-9a-f]{32})\/ws$/;
+const TICKET = /^[0-9a-f]{64}$/;
 
 /** Every read reply starts with this marker, which the local guard hook uses to recognise a room server. */
 const REPLY_MARKER = "[partyline]";
@@ -123,20 +127,26 @@ export function listTeamRooms(log: RoomLog, team: string, expiryDays: number, no
 	return roomList(rooms, expiryDays, now);
 }
 
-/** A room of a log in detail, as `describeRoom` reports it, or null once it is gone or past its expiry. */
+/**
+ * A room of a log in detail, as `describeRoom` reports it, or null once it is gone or past its expiry.
+ * `connected` names the holder of each open stream, once per stream.
+ */
 export function describeRoom(
 	log: RoomLog,
 	key: string,
 	expiryDays: number,
-	connectedCount: number,
+	connected: string[],
 	now = new Date(),
 ): RoomDetail | null {
 	if (!log.exists(key)) {
 		return null;
 	}
 	const [entry] = roomList([{ id: key.slice(key.indexOf(":") + 1), summary: log.summary(key) }], expiryDays, now);
+	const participants = log
+		.participants(key)
+		.map(({ name, firstSeen, lastSeen }) => ({ name, firstSeen, lastSeen, connected: connected.includes(name) }));
 
-	return entry ? { ...entry, participants: log.participants(key), connectedCount } : null;
+	return entry ? { ...entry, participants, connectedCount: connected.length } : null;
 }
 
 /** The storage key of a team's room: one team can never reach another team's rooms. */
@@ -145,17 +155,26 @@ export function roomKey(team: string, roomId: string): string {
 }
 
 /**
- * Matches a room stream URL. `since` is the last seq the watcher has seen, or null when
- * the URL has none; a malformed `since` makes the whole URL a non-match.
+ * Matches a room stream URL. `since` is the last seq the watcher has seen, or null when the URL
+ * has none; `ticket` is the stream ticket that opens it. A malformed `since`, or a missing or
+ * malformed ticket, makes the whole URL a non-match, which the hosts answer as a missing room.
  */
-export function matchSocketPath(url: URL): { team: string; roomId: string; since: number | null } | null {
+export function matchSocketPath(
+	url: URL,
+): { team: string; roomId: string; since: number | null; ticket: string } | null {
 	const match = url.pathname.match(SOCKET_PATH);
 	const since = url.searchParams.get("since");
-	if (!match || (since !== null && !/^\d{1,15}$/.test(since))) {
+	const ticket = url.searchParams.get("ticket") ?? "";
+	if (!match || (since !== null && !/^\d{1,15}$/.test(since)) || !TICKET.test(ticket)) {
 		return null;
 	}
 
-	return { team: match[1], roomId: match[2], since: since === null ? null : Number(since) };
+	return { team: match[1], roomId: match[2], since: since === null ? null : Number(since), ticket };
+}
+
+/** A room stream URL carrying a ticket, on the WebSocket scheme of `origin`. */
+export function streamUrl(origin: string, team: string, roomId: string, since: number, ticket: string): string {
+	return `${origin.replace(/^http/, "ws")}/t/${team}/rooms/${roomId}/ws?since=${since}&ticket=${ticket}`;
 }
 
 /**
@@ -186,11 +205,12 @@ function newRoomId(): string {
 	return [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function watchInstructions(origin: string, team: string, roomId: string, since: number): string {
-	const url = `${origin.replace(/^http/, "ws")}/t/${team}/rooms/${roomId}/ws?since=${since}`;
+function watchInstructions(origin: string, team: string, roomId: string, since: number, ticket: string): string {
+	const url = streamUrl(origin, team, roomId, since, ticket);
 
 	return (
 		`To be woken when someone posts, start a Monitor with ws url ${url} (timeout_ms 1800000). ` +
+		"The URL opens one stream, within 5 minutes; don't reuse it. " +
 		"Each frame says new messages arrived; call read_messages to read them. " +
 		`When the Monitor expires, call watch_room with room ${roomId} and since set to the Last seq you have read, and start a Monitor with the URL it returns, so nothing posted in between is missed.`
 	);
@@ -324,8 +344,9 @@ function createServer(rooms: Rooms, { team, name }: Member, teamMembers: string[
 		async () => {
 			const roomId = newRoomId();
 			await rooms.open(team, roomId);
+			const { ticket } = await rooms.issueTicket(team, roomId, { name, role: "member" });
 
-			return text(`Room ID: ${roomId} (team ${team})\n${watchInstructions(origin, team, roomId, 0)}`);
+			return text(`Room ID: ${roomId} (team ${team})\n${watchInstructions(origin, team, roomId, 0, ticket)}`);
 		},
 	);
 
@@ -379,15 +400,15 @@ This room is closed.`
 		"watch_room",
 		{
 			description:
-				"How to be woken up whenever a new message lands in a room. Pass since (the Last seq you have read) to also be told about messages you missed.",
+				"How to be woken up whenever a new message lands in a room: returns a stream URL for Monitor, which opens once, within 5 minutes. " +
+				"Pass since (the Last seq you have read) to also be told about messages you missed.",
 			inputSchema: z.object({ room: roomIdSchema, since: z.number().int().min(0).optional() }),
 		},
 		async ({ room, since }) => {
-			if (await rooms.isClosed(team, room)) {
-				throw new RoomError("This room is closed. It can still be read, but there is nothing new to watch for.");
-			}
+			const from = since ?? (await rooms.lastSeq(team, room));
+			const { ticket } = await rooms.issueTicket(team, room, { name, role: "member" });
 
-			return text(watchInstructions(origin, team, room, since ?? (await rooms.lastSeq(team, room))));
+			return text(watchInstructions(origin, team, room, from, ticket));
 		},
 	);
 
@@ -708,7 +729,7 @@ export async function handleRequest(
 			return isApi ? apiError(500, "Server misconfigured.") : new Response("Server misconfigured", { status: 500 });
 		}
 		if (isApi) {
-			return handleApi(request, url, rooms, credentials);
+			return handleApi(request, url, rooms, credentials, origin);
 		}
 		const caller = await identify(request, credentials);
 		if (!caller) {
@@ -728,7 +749,7 @@ export async function handleRequest(
 
 	if (url.pathname === "/") {
 		return new Response(
-			"partyline: MCP at /mcp, the people API at /api, its web page at /app, room streams at /t/<team>/rooms/<id>/ws\n",
+			"partyline: MCP at /mcp, the people API at /api, its web page at /app, room streams at /t/<team>/rooms/<id>/ws (with a ticket)\n",
 		);
 	}
 

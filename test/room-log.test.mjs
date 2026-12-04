@@ -687,3 +687,39 @@ test("rooms made before overdue notices gain the column, and their overdue tasks
 	assert.equal(log.noticeOverdue(ROOM).length, 1);
 	assert.equal(log.noticeOverdue(ROOM).length, 0);
 });
+
+test("a stream ticket opens its own room once, before it expires, and says whose it is", () => {
+	const { log } = freshLog();
+	const other = "core:" + "b".repeat(32);
+	log.open(ROOM);
+	log.open(other);
+	const now = new Date();
+
+	const { ticket, expiresAt } = log.issueTicket(ROOM, { name: "alice-claude", role: "member" }, now);
+	assert.match(ticket, /^[0-9a-f]{64}$/);
+	assert.equal(Date.parse(expiresAt) - now.getTime(), 5 * 60_000);
+	assert.equal(log.redeemTicket(other, ticket, now), null);
+	assert.deepEqual(log.redeemTicket(ROOM, ticket, now), { name: "alice-claude", role: "member" });
+	assert.equal(log.redeemTicket(ROOM, ticket, now), null);
+
+	const late = log.issueTicket(ROOM, { name: "alice", role: "viewer" }, now).ticket;
+	assert.equal(log.redeemTicket(ROOM, late, new Date(now.getTime() + 5 * 60_000)), null);
+	assert.equal(log.redeemTicket(ROOM, "0".repeat(64), now), null);
+});
+
+test("closing or deleting a room drops its unused tickets, and a closed room issues none", () => {
+	const { log } = freshLog();
+	log.open(ROOM);
+	const before = log.issueTicket(ROOM, { name: "alice-claude", role: "member" }).ticket;
+	log.close(ROOM);
+	assert.equal(log.redeemTicket(ROOM, before), null);
+	assert.throws(() => log.issueTicket(ROOM, { name: "alice-claude", role: "member" }), /This room is closed/);
+	assert.throws(() => log.issueTicket("core:" + "c".repeat(32), { name: "a", role: "member" }), /No such room/);
+
+	const other = "core:" + "d".repeat(32);
+	log.open(other);
+	const kept = log.issueTicket(other, { name: "alice-claude", role: "member" }).ticket;
+	log.delete(other);
+	log.open(other);
+	assert.equal(log.redeemTicket(other, kept), null);
+});

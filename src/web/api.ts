@@ -11,7 +11,7 @@ export type RoomSummary = {
 	lastSeq: number;
 	tasks?: TaskCounts;
 };
-export type Participant = { name: string; owner: string | null; lastSeen: string };
+export type Participant = { name: string; owner: string | null; lastSeen: string; connected: boolean };
 export type RoomDetail = {
 	opened: string;
 	closed: string | null;

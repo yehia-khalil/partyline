@@ -8,7 +8,15 @@ import {
 	parseExpiryDays,
 	type RoomDetail,
 } from "../core/app.ts";
-import { type Message, type NewTask, RoomLog, type Task, type TaskChange, type TaskEvent } from "../core/room-log.ts";
+import {
+	type Message,
+	type NewTask,
+	RoomLog,
+	type StreamHolder,
+	type Task,
+	type TaskChange,
+	type TaskEvent,
+} from "../core/room-log.ts";
 
 /**
  * One room on Cloudflare. A single instance runs per team and room ID, so every message
@@ -169,14 +177,23 @@ export class Room extends DurableObject<Env> {
 		return this.log.getTask(this.key, number);
 	}
 
-	/** The room in detail; its open WebSockets are its connected streams. */
+	/** The room in detail; its open WebSockets are its connected streams, each holding its holder's name. */
 	async describe(): Promise<RoomDetail | null> {
 		if (!this.log.exists(this.key)) {
 			return null;
 		}
 		await this.ensureExpiry();
+		const connected = this.ctx
+			.getWebSockets()
+			.map((socket) => (socket.deserializeAttachment() as StreamHolder | null)?.name ?? "");
 
-		return describeRoom(this.log, this.key, this.expiryDays, this.ctx.getWebSockets().length);
+		return describeRoom(this.log, this.key, this.expiryDays, connected);
+	}
+
+	async issueTicket(holder: StreamHolder): Promise<{ ticket: string; expiresAt: string }> {
+		await this.ensureExpiry();
+
+		return this.log.issueTicket(this.key, holder);
 	}
 
 	/** Named closeRoom, not close, to stay clear of any name the runtime gives special meaning. */
@@ -215,22 +232,25 @@ export class Room extends DurableObject<Env> {
 		}
 	}
 
-	/** Accepts a read-only WebSocket that receives every new message, after a catch-up notice for any it missed. */
+	/**
+	 * Accepts a read-only WebSocket that receives every new message, after a catch-up notice for any
+	 * it missed. It opens only with an unused ticket for this room; every refusal is the same 404.
+	 */
 	async fetch(request: Request): Promise<Response> {
 		if (request.headers.get("Upgrade") !== "websocket") {
 			return new Response("Expected a WebSocket upgrade.", { status: 426 });
 		}
-		if (!this.log.exists(this.key)) {
-			return new Response("No such room.", { status: 404 });
-		}
-		if (this.log.isClosed(this.key)) {
-			return new Response("This room is closed.", { status: 410 });
+		const match = matchSocketPath(new URL(request.url));
+		const holder = match && this.log.exists(this.key) ? this.log.redeemTicket(this.key, match.ticket) : null;
+		if (!holder || this.log.isClosed(this.key)) {
+			return new Response("Not found", { status: 404 });
 		}
 		await this.ensureExpiry();
 
 		const [client, server] = Object.values(new WebSocketPair());
 		this.ctx.acceptWebSocket(server);
-		const since = matchSocketPath(new URL(request.url))?.since ?? null;
+		server.serializeAttachment(holder);
+		const since = match!.since;
 		const catchUp = formatCatchUp(this.roomId, since, this.log.lastSeq(this.key));
 		if (catchUp) {
 			server.send(catchUp);

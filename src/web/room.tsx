@@ -283,7 +283,13 @@ export function RoomView({ viewer, roomId, onRefused }: { viewer: Viewer; roomId
 										<span class="sender">{person.name}</span>
 										{person.owner && <span class="owner">{person.owner}'s agent</span>}
 										<span class="meta">
-											last seen <Time at={person.lastSeen} />
+											{person.connected ? (
+												"watching now"
+											) : (
+												<>
+													last seen <Time at={person.lastSeen} />
+												</>
+											)}
 										</span>
 									</span>
 								</li>

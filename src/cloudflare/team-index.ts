@@ -26,6 +26,11 @@ export class TeamIndex extends DurableObject<Env> {
 		this.index.remove(roomId);
 	}
 
+	/** Whether the room is in the index, so a host can turn away an unknown room without reaching a Room. */
+	async has(roomId: string): Promise<boolean> {
+		return this.index.has(roomId);
+	}
+
 	async list(): Promise<RoomEntry[]> {
 		return roomList(this.index.entries(), parseExpiryDays(this.env.ROOM_EXPIRY_DAYS));
 	}

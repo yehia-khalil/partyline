@@ -16,6 +16,10 @@ export const MAX_MESSAGES_PER_MINUTE = 30;
 export const KEPT_MESSAGES = 1000;
 export const MAX_TASKS = 200;
 export const MAX_WAITS_FOR = 10;
+/** How long a stream ticket can wait to be used. */
+export const TICKET_TTL_MS = 5 * 60_000;
+/** The most unused tickets a room keeps; issuing one more drops the oldest. */
+export const MAX_TICKETS = 100;
 
 /** The sender of the messages a room's board posts. Member names can't contain brackets, so no one can post as it. */
 export const BOARD_SENDER = "[board]";
@@ -40,6 +44,8 @@ export type Task = {
 };
 /** Someone who posted in a room or took a step on its board, with the times of their first and latest action. */
 export type Participant = { name: string; firstSeen: string; lastSeen: string };
+/** Who a room stream belongs to: the member or viewer its ticket was issued to. */
+export type StreamHolder = { name: string; role: "member" | "viewer" };
 export type TaskEvent = { seq: number; at: string; actor: string; action: string; detail: string | null };
 export type NewTask = { title: string; doneWhen?: string; priority?: Priority; due?: string; waitsFor?: number[] };
 export type TaskChange =
@@ -181,6 +187,16 @@ export class RoomLog {
 		) {
 			this.sql.all("ALTER TABLE room_tasks ADD COLUMN overdue_notice TEXT");
 		}
+		// Unused stream tickets. Older versions never read the table, so rolling back is safe.
+		this.sql.all(
+			`CREATE TABLE IF NOT EXISTS room_stream_tickets (
+				ticket TEXT PRIMARY KEY,
+				room TEXT NOT NULL,
+				name TEXT NOT NULL,
+				role TEXT NOT NULL,
+				expires_at TEXT NOT NULL
+			)`,
+		);
 	}
 
 	open(room: string): void {
@@ -206,6 +222,7 @@ export class RoomLog {
 		this.assertExists(room);
 		const alreadyClosed = this.isClosed(room);
 		this.sql.all("UPDATE rooms SET closed_at = COALESCE(closed_at, ?) WHERE room = ?", new Date().toISOString(), room);
+		this.sql.all("DELETE FROM room_stream_tickets WHERE room = ?", room);
 		const [{ closed_at }] = this.sql.all<{ closed_at: string }>("SELECT closed_at FROM rooms WHERE room = ?", room);
 
 		return { closedAt: closed_at, alreadyClosed };
@@ -276,8 +293,53 @@ export class RoomLog {
 		);
 	}
 
-	/** Removes a room, its messages and its board. */
+	/**
+	 * A ticket that opens one stream of an open room, issued to whoever asked for it with their own
+	 * token. It works once, for this room only, until it expires. Expired tickets are dropped here.
+	 */
+	issueTicket(room: string, holder: StreamHolder, now = new Date()): { ticket: string; expiresAt: string } {
+		if (this.isClosed(room)) {
+			throw new RoomError("This room is closed. It can still be read, but there is nothing new to watch for.");
+		}
+		this.sql.all("DELETE FROM room_stream_tickets WHERE expires_at <= ?", now.toISOString());
+		this.sql.all(
+			`DELETE FROM room_stream_tickets WHERE ticket IN (
+				SELECT ticket FROM room_stream_tickets WHERE room = ? ORDER BY expires_at DESC LIMIT -1 OFFSET ?
+			)`,
+			room,
+			MAX_TICKETS - 1,
+		);
+		const ticket = [...crypto.getRandomValues(new Uint8Array(32))]
+			.map((byte) => byte.toString(16).padStart(2, "0"))
+			.join("");
+		const expiresAt = new Date(now.getTime() + TICKET_TTL_MS).toISOString();
+		this.sql.all(
+			"INSERT INTO room_stream_tickets (ticket, room, name, role, expires_at) VALUES (?, ?, ?, ?, ?)",
+			ticket,
+			room,
+			holder.name,
+			holder.role,
+			expiresAt,
+		);
+
+		return { ticket, expiresAt };
+	}
+
+	/** Uses up a ticket: who it was issued to, or null if it is unknown, used, expired or for another room. */
+	redeemTicket(room: string, ticket: string, now = new Date()): StreamHolder | null {
+		const [holder] = this.sql.all<StreamHolder>(
+			"DELETE FROM room_stream_tickets WHERE ticket = ? AND room = ? AND expires_at > ? RETURNING name, role",
+			ticket,
+			room,
+			now.toISOString(),
+		);
+
+		return holder ? { name: holder.name, role: holder.role } : null;
+	}
+
+	/** Removes a room, its messages, its board and its unused tickets. */
 	delete(room: string): void {
+		this.sql.all("DELETE FROM room_stream_tickets WHERE room = ?", room);
 		this.sql.all("DELETE FROM room_task_waits WHERE room = ?", room);
 		this.sql.all("DELETE FROM room_task_events WHERE room = ?", room);
 		this.sql.all("DELETE FROM room_tasks WHERE room = ?", room);

@@ -253,19 +253,25 @@ test("a room's participants are who posted or took a board step there, not the b
 test("describeRoom is the room's list entry plus participants, and null once it is gone or expired", () => {
 	const { db, log } = freshLog();
 	const key = roomKey("core", A);
-	assert.equal(describeRoom(log, key, 30, 0), null);
+	assert.equal(describeRoom(log, key, 30, []), null);
 	log.open(key);
 	log.post(key, ALICE, "hello");
 
-	const { participants, connectedCount, ...entry } = describeRoom(log, key, 30, 2);
+	log.post(key, BOB, "hi");
+
+	// Who has a stream open: alice-claude twice and a viewer, who is never a participant.
+	const { participants, connectedCount, ...entry } = describeRoom(log, key, 30, [ALICE, "alice", ALICE]);
 	assert.deepEqual(entry, listTeamRooms(log, "core", 30)[0]);
 	assert.deepEqual(
-		participants.map((p) => p.name),
-		[ALICE],
+		participants.map((p) => [p.name, p.connected]),
+		[
+			[ALICE, true],
+			[BOB, false],
+		],
 	);
-	assert.equal(connectedCount, 2);
+	assert.equal(connectedCount, 3);
 
 	db.prepare("UPDATE rooms SET opened_at = ?").run(new Date(Date.now() - 40 * DAY).toISOString());
 	db.prepare("UPDATE room_messages SET at = ?").run(new Date(Date.now() - 31 * DAY).toISOString());
-	assert.equal(describeRoom(log, key, 30, 0), null);
+	assert.equal(describeRoom(log, key, 30, []), null);
 });

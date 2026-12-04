@@ -15,6 +15,18 @@ function room(env: Env, team: string, roomId: string): DurableObjectStub<Room> {
 	return env.ROOM.get(env.ROOM.idFromName(roomKey(team, roomId)));
 }
 
+function teamIndex(env: Env, team: string) {
+	return env.TEAM_INDEX.get(env.TEAM_INDEX.idFromName(team));
+}
+
+/**
+ * Whether a room is in its team's index. Checked before reaching a Room for anything a viewer or a
+ * stream can name, so probing room IDs that don't exist creates no Durable Object.
+ */
+function isIndexed(env: Env, team: string, roomId: string): Promise<boolean> {
+	return teamIndex(env, team).has(roomId);
+}
+
 function roomsOn(env: Env): Rooms {
 	return {
 		open: (team, roomId) => room(env, team, roomId).open(),
@@ -27,8 +39,10 @@ function roomsOn(env: Env): Rooms {
 		updateTask: (team, roomId, actor, number, change) => room(env, team, roomId).updateTask(actor, number, change),
 		listTasks: (team, roomId, includeConfirmed) => room(env, team, roomId).listTasks(includeConfirmed),
 		getTask: (team, roomId, number) => room(env, team, roomId).getTask(number),
-		describeRoom: (team, roomId) => room(env, team, roomId).describe(),
-		listRooms: (team) => env.TEAM_INDEX.get(env.TEAM_INDEX.idFromName(team)).list(),
+		describeRoom: async (team, roomId) =>
+			(await isIndexed(env, team, roomId)) ? room(env, team, roomId).describe() : null,
+		listRooms: (team) => teamIndex(env, team).list(),
+		issueTicket: (team, roomId, holder) => room(env, team, roomId).issueTicket(holder),
 	};
 }
 
@@ -44,9 +58,14 @@ export default {
 			return new Response("Server misconfigured", { status: 500 });
 		}
 
-		// The room ID is the read capability: 128 random bits, shared only with the team.
+		// A stream needs a ticket, which only a member's or viewer's own token can get. Any refusal,
+		// an unknown room included, is the same 404, and a room missing from the index is never reached.
 		const socket = matchSocketPath(url);
 		if (socket) {
+			if (!(await isIndexed(env, socket.team, socket.roomId))) {
+				return new Response("Not found", { status: 404 });
+			}
+
 			return room(env, socket.team, socket.roomId).fetch(request);
 		}
 

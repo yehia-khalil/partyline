@@ -2,8 +2,9 @@
  * The people API, version 1: read-only JSON for viewers (people, not agents), documented in
  * docs/reference.md. Every route needs a viewer token; a member token is refused, so an agent's
  * token never has to reach a browser. Another team's room, like a missing one, answers 404.
+ * The one POST issues a stream ticket, since a browser can't send a token when it opens a WebSocket.
  */
-import { identify, type Credential, type Rooms } from "./app.ts";
+import { identify, type Credential, type Rooms, streamUrl } from "./app.ts";
 import { isOverdue, type Task } from "./room-log.ts";
 
 export const API_VERSION = 1;
@@ -11,7 +12,7 @@ export const DEFAULT_MESSAGE_LIMIT = 50;
 export const MAX_MESSAGE_LIMIT = 200;
 
 const ROUTE =
-	/^\/api\/t\/([a-z0-9-]{1,32})\/rooms(?:\/([0-9a-f]{32})(?:\/(messages)|\/(tasks)(?:\/([1-9]\d{0,8}))?)?)?$/;
+	/^\/api\/t\/([a-z0-9-]{1,32})\/rooms(?:\/([0-9a-f]{32})(?:\/(messages)|\/(tasks)(?:\/([1-9]\d{0,8}))?|\/(stream-ticket))?)?$/;
 
 const HEADERS = {
 	"Content-Type": "application/json",
@@ -49,6 +50,7 @@ export async function handleApi(
 	url: URL,
 	rooms: Rooms,
 	credentials: Credential[],
+	origin: string,
 ): Promise<Response> {
 	const caller = await identify(request, credentials);
 	if (!caller) {
@@ -57,14 +59,18 @@ export async function handleApi(
 	if (caller.role !== "viewer") {
 		return apiError(403, "Member tokens can't use the people API, which takes viewer tokens.");
 	}
-	if (request.method !== "GET") {
-		return apiError(405, "The people API is read-only: use GET.", { Allow: "GET" });
+	const match = url.pathname.match(ROUTE);
+	const ticketRoute = match?.[6] !== undefined;
+	const method = ticketRoute ? "POST" : "GET";
+	if (request.method !== method) {
+		return apiError(405, ticketRoute ? "A stream ticket is issued by POST." : "The people API is read-only: use GET.", {
+			Allow: method,
+		});
 	}
 	if (url.pathname === "/api") {
 		return json({ version: API_VERSION });
 	}
 
-	const match = url.pathname.match(ROUTE);
 	if (!match) {
 		return apiError(404, "No such endpoint.");
 	}
@@ -84,14 +90,24 @@ export async function handleApi(
 	}
 	const today = new Date().toISOString().slice(0, 10);
 
+	if (ticketRoute) {
+		if (room.closed !== null) {
+			return apiError(409, "This room is closed: there is nothing new to watch for.");
+		}
+		const { ticket, expiresAt } = await rooms.issueTicket(team, roomId, { name: caller.name, role: "viewer" });
+
+		return json({ url: streamUrl(origin, team, roomId, room.lastSeq, ticket), expiresAt });
+	}
+
 	if (part === undefined) {
 		const ownerOf = (name: string) =>
 			credentials.find((c) => c.team === team && c.role === "member" && c.name === name)?.owner ?? null;
-		const participants = room.participants.map(({ name, firstSeen, lastSeen }) => ({
+		const participants = room.participants.map(({ name, firstSeen, lastSeen, connected }) => ({
 			name,
 			owner: ownerOf(name),
 			firstSeen,
 			lastSeen,
+			connected,
 		}));
 
 		return json({ room: { ...room, participants } });

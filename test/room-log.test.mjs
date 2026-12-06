@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { MAX_MESSAGES_PER_MINUTE, RoomLog } from "../src/core/room-log.ts";
+import { alarmToSet, MAX_MESSAGES_PER_MINUTE, RoomLog } from "../src/core/room-log.ts";
 
 const DAY = 86_400_000;
 const ROOM = "core:" + "a".repeat(32);
@@ -722,4 +722,29 @@ test("closing or deleting a room drops its unused tickets, and a closed room iss
 	log.delete(other);
 	log.open(other);
 	assert.equal(log.redeemTicket(other, kept), null);
+});
+
+test("a write only ever moves a room's alarm earlier, so a busy room can't keep pushing a check back", () => {
+	const next = new Date("2026-12-06T12:01:00Z");
+	assert.equal(alarmToSet(null, next), next.getTime());
+	assert.equal(alarmToSet(next.getTime() + 1, next), next.getTime());
+	assert.equal(alarmToSet(next.getTime(), next), null);
+	assert.equal(alarmToSet(next.getTime() - 30_000, next), null);
+});
+
+test("an overdue notice the next check waits for stays at the same time while the room keeps getting writes", () => {
+	const { log } = freshLog();
+	log.open(ROOM);
+	log.addTask(ROOM, "alice-claude", { title: "Late", due: "2020-01-01" });
+	const start = new Date();
+	let alarm = null;
+	for (let second = 0; second <= 120; second += 10) {
+		const now = new Date(start.getTime() + second * 1000);
+		if (alarm !== null && alarm <= now.getTime()) {
+			break;
+		}
+		log.post(ROOM, "alice-claude", `busy ${second}`);
+		alarm = alarmToSet(alarm, log.nextCheckAt(ROOM, 30, now)) ?? alarm;
+	}
+	assert.equal(alarm, start.getTime() + 60_000);
 });

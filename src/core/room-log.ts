@@ -117,6 +117,15 @@ export function withOverdue(
 	return { ...room, tasks: { ...counts, overdue: dues.filter((task) => isOverdue(task, today)).length } };
 }
 
+/**
+ * The time to move a room's alarm to after a change, or null to leave it where it is. The alarm
+ * only ever moves earlier: a pending check that a busy room kept pushing back would never run.
+ * An alarm that fires earlier than needed does no harm, since it works out the next check itself.
+ */
+export function alarmToSet(current: number | null, next: Date): number | null {
+	return current === null || current > next.getTime() ? next.getTime() : null;
+}
+
 export class RoomError extends Error {}
 
 export class RoomLog {

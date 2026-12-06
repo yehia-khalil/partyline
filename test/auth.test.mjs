@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { identify, parseTeams } from "../src/core/app.ts";
+import { identify, parseTeams } from "../src/core/auth.ts";
 
 const tokens = {
 	alice: "a".repeat(64),

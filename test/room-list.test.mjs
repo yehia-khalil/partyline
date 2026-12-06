@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { describeRoom, listTeamRooms, roomKey, roomList } from "../src/core/app.ts";
+import { describeRoom, listTeamRooms, parseRoomKey, roomKey, roomList } from "../src/core/rooms.ts";
 import { RoomIndex } from "../src/core/room-index.ts";
 import { RoomLog } from "../src/core/room-log.ts";
 
@@ -274,4 +274,10 @@ test("describeRoom is the room's list entry plus participants, and null once it 
 	db.prepare("UPDATE rooms SET opened_at = ?").run(new Date(Date.now() - 40 * DAY).toISOString());
 	db.prepare("UPDATE room_messages SET at = ?").run(new Date(Date.now() - 31 * DAY).toISOString());
 	assert.equal(describeRoom(log, key, 30, []), null);
+});
+
+test("a room key splits back into its team and room ID", () => {
+	const roomId = "a".repeat(32);
+	assert.deepEqual(parseRoomKey(roomKey("core", roomId)), { team: "core", roomId });
+	assert.deepEqual(parseRoomKey(roomKey("my-team-2", roomId)), { team: "my-team-2", roomId });
 });

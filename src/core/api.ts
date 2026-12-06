@@ -4,7 +4,9 @@
  * token never has to reach a browser. Another team's room, like a missing one, answers 404.
  * The one POST issues a stream ticket, since a browser can't send a token when it opens a WebSocket.
  */
-import { identify, type Credential, type Rooms, streamUrl } from "./app.ts";
+import { type Credential, identify } from "./auth.ts";
+import type { Rooms } from "./rooms.ts";
+import { streamUrl } from "./streams.ts";
 import { isOverdue, type Task } from "./room-log.ts";
 
 export const API_VERSION = 1;

@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
-import { matchSocketPath, parseExpiryDays, type RoomDetail } from "../core/app.ts";
+import { parseExpiryDays } from "../core/app.ts";
+import { parseRoomKey, type RoomDetail } from "../core/rooms.ts";
+import { matchSocketPath } from "../core/streams.ts";
 import { deliverCheck, LiveRoom, type RoomStreams } from "../core/live-room.ts";
 import {
 	alarmToSet,
@@ -68,7 +70,7 @@ export class Room extends DurableObject<Env> {
 	 * is logged and leaves the room's own change in place: the next write repairs the index.
 	 */
 	private async syncIndex(room = this.key): Promise<void> {
-		const [team, roomId] = room.split(":");
+		const { team, roomId } = parseRoomKey(room);
 		try {
 			const index = this.env.TEAM_INDEX.get(this.env.TEAM_INDEX.idFromName(team));
 			if (this.log.exists(room)) {

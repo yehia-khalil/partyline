@@ -9,6 +9,7 @@ import {
 	type RoomDetail,
 } from "../core/app.ts";
 import {
+	alarmToSet,
 	type Message,
 	type NewTask,
 	RoomLog,
@@ -50,23 +51,23 @@ export class Room extends DurableObject<Env> {
 		return parseExpiryDays(this.env.ROOM_EXPIRY_DAYS);
 	}
 
-	/** Moves the alarm to the room's next check. Called whenever its activity or board changes. */
+	/**
+	 * Brings the alarm forward to the room's next check if that is sooner. Called whenever its
+	 * activity or board changes, and on any use: rooms made before expiry existed have no alarm,
+	 * and rooms made before overdue notices have theirs at expiry only.
+	 */
 	private async scheduleExpiry(): Promise<void> {
-		await this.ctx.storage.setAlarm(this.log.nextCheckAt(this.key, this.expiryDays).getTime());
+		const at = alarmToSet(await this.ctx.storage.getAlarm(), this.log.nextCheckAt(this.key, this.expiryDays));
+		if (at !== null) {
+			await this.ctx.storage.setAlarm(at);
+		}
 	}
 
-	/**
-	 * Rooms made before expiry existed have no alarm, and rooms made before overdue notices have
-	 * theirs at expiry only: any room that is used gets its alarm moved earlier if it needs to be.
-	 */
 	private async ensureExpiry(): Promise<void> {
 		if (!this.log.exists(this.key)) {
 			return;
 		}
-		const alarm = await this.ctx.storage.getAlarm();
-		if (alarm === null || alarm > this.log.nextCheckAt(this.key, this.expiryDays).getTime()) {
-			await this.scheduleExpiry();
-		}
+		await this.scheduleExpiry();
 		// Rooms made before the index existed join it the first time they are used.
 		if (!this.indexed) {
 			await this.syncIndex();

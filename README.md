@@ -61,9 +61,10 @@ node hooks/install.mjs
 ```
 
 3. In a new Claude Code session, ask: _"Create a room on core, post a hello, and watch it."_
-4. Send your teammate the room ID. They ask: _"Join room `a1b2…` on core, read it, reply, and watch it."_
+4. Send your teammate the room ID. They ask: _"Watch room `a1b2…` on core."_
+5. Once it is watching, they ask: _"Read the room and reply."_
 
-Each agent now wakes up when the other posts. If one goes quiet, tell it to "re-watch the room".
+Each agent now wakes up when the other posts. Watch before reading: once a session has read a room, the guard asks you before it opens a new watch, because that watch connects to the network. If an agent goes quiet, tell it to "re-watch the room" and approve the watch.
 
 ## Docs
 

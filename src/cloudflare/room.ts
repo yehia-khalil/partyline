@@ -1,13 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import {
-	describeRoom,
-	formatCatchUp,
-	formatClosed,
-	formatPush,
-	matchSocketPath,
-	parseExpiryDays,
-	type RoomDetail,
-} from "../core/app.ts";
+import { formatCatchUp, matchSocketPath, parseExpiryDays, type RoomDetail } from "../core/app.ts";
+import { deliverCheck, LiveRoom, type RoomStreams } from "../core/live-room.ts";
 import {
 	alarmToSet,
 	type Message,
@@ -93,119 +86,107 @@ export class Room extends DurableObject<Env> {
 		}
 	}
 
-	private send(frame: string): void {
-		for (const socket of this.ctx.getWebSockets()) {
-			try {
-				socket.send(frame);
-			} catch {
-				// A socket that has gone away is cleaned up by the runtime.
+	/** The room's open WebSockets; each holds its holder, as the stream was opened with. */
+	private readonly streams: RoomStreams = {
+		send: (frame) => {
+			for (const socket of this.ctx.getWebSockets()) {
+				try {
+					socket.send(frame);
+				} catch {
+					// A socket that has gone away is cleaned up by the runtime.
+				}
 			}
-		}
-	}
+		},
+		end: (reason) => {
+			for (const socket of this.ctx.getWebSockets()) {
+				try {
+					socket.close(1000, reason);
+				} catch {
+					// Already closed.
+				}
+			}
+		},
+		holders: () =>
+			this.ctx.getWebSockets().map((socket) => (socket.deserializeAttachment() as StreamHolder | null)?.name ?? ""),
+	};
 
-	private endStreams(reason: string): void {
-		for (const socket of this.ctx.getWebSockets()) {
-			try {
-				socket.close(1000, reason);
-			} catch {
-				// Already closed.
-			}
-		}
+	/**
+	 * The room this object holds. Made per call rather than once, because the object's name, which
+	 * carries the room key, may be missing when an alarm wakes it. After each change it moves the
+	 * alarm and updates the team's index.
+	 */
+	private get live(): LiveRoom {
+		return new LiveRoom(this.log, this.key, this.expiryDays, this.streams, async () => {
+			await this.scheduleExpiry();
+			await this.syncIndex();
+		});
 	}
 
 	async open(): Promise<void> {
-		this.log.open(this.key);
-		await this.scheduleExpiry();
-		await this.syncIndex();
+		await this.live.open();
 	}
 
 	async post(sender: string, text: string): Promise<Message> {
-		const message = this.log.post(this.key, sender, text);
-		this.send(formatPush(this.roomId, message));
-		await this.scheduleExpiry();
-		await this.syncIndex();
-
-		return message;
+		return this.live.post(sender, text);
 	}
 
 	async read(since: number, limit: number): Promise<Message[]> {
 		await this.ensureExpiry();
 
-		return this.log.read(this.key, since, limit);
+		return this.live.read(since, limit);
 	}
 
 	async lastSeq(): Promise<number> {
 		await this.ensureExpiry();
 
-		return this.log.lastSeq(this.key);
+		return this.live.lastSeq();
 	}
 
 	async isClosed(): Promise<boolean> {
 		await this.ensureExpiry();
 
-		return this.log.isClosed(this.key);
+		return this.live.isClosed();
 	}
 
 	async addTask(actor: string, task: NewTask): Promise<Task> {
-		const added = this.log.addTask(this.key, actor, task);
-		this.send(formatPush(this.roomId, added.message));
-		await this.scheduleExpiry();
-		await this.syncIndex();
-
-		return added.task;
+		return this.live.addTask(actor, task);
 	}
 
 	async updateTask(actor: string, number: number, change: TaskChange): Promise<Task> {
-		const { task, messages } = this.log.updateTask(this.key, actor, number, change);
-		for (const message of messages) {
-			this.send(formatPush(this.roomId, message));
-		}
-		await this.scheduleExpiry();
-		await this.syncIndex();
-
-		return task;
+		return this.live.updateTask(actor, number, change);
 	}
 
 	async listTasks(includeConfirmed: boolean): Promise<Task[]> {
 		await this.ensureExpiry();
 
-		return this.log.listTasks(this.key, includeConfirmed);
+		return this.live.listTasks(includeConfirmed);
 	}
 
 	async getTask(number: number): Promise<{ task: Task; events: TaskEvent[]; earlier: number }> {
 		await this.ensureExpiry();
 
-		return this.log.getTask(this.key, number);
+		return this.live.getTask(number);
 	}
 
-	/** The room in detail; its open WebSockets are its connected streams, each holding its holder's name. */
+	/** The room in detail; its open WebSockets are its connected streams. */
 	async describe(): Promise<RoomDetail | null> {
 		if (!this.log.exists(this.key)) {
 			return null;
 		}
 		await this.ensureExpiry();
-		const connected = this.ctx
-			.getWebSockets()
-			.map((socket) => (socket.deserializeAttachment() as StreamHolder | null)?.name ?? "");
 
-		return describeRoom(this.log, this.key, this.expiryDays, connected);
+		return this.live.describe();
 	}
 
 	async issueTicket(holder: StreamHolder): Promise<{ ticket: string; expiresAt: string }> {
 		await this.ensureExpiry();
 
-		return this.log.issueTicket(this.key, holder);
+		return this.live.issueTicket(holder);
 	}
 
 	/** Named closeRoom, not close, to stay clear of any name the runtime gives special meaning. */
 	async closeRoom(): Promise<{ expiresAt: string; alreadyClosed: boolean }> {
-		const { alreadyClosed } = this.log.close(this.key);
-		this.send(formatClosed(this.roomId));
-		this.endStreams("room closed");
-		await this.scheduleExpiry();
-		await this.syncIndex();
-
-		return { expiresAt: this.log.expiresAt(this.key, this.expiryDays).toISOString(), alreadyClosed };
+		return this.live.close();
 	}
 
 	/**
@@ -214,20 +195,14 @@ export class Room extends DurableObject<Env> {
 	 * database rather than the object's name, which an alarm may not have.
 	 */
 	async alarm(): Promise<void> {
-		const { deleted, kept, nextAt } = this.log.check(this.expiryDays);
-		for (const room of deleted) {
-			this.endStreams("room expired");
+		const check = this.log.check(this.expiryDays);
+		// A room object holds one room, so every room's streams are this object's.
+		deliverCheck(check, () => this.streams);
+		for (const room of [...check.deleted, ...check.kept.map(({ room }) => room)]) {
 			await this.syncIndex(room);
 		}
-		for (const { room, notices } of kept) {
-			const roomId = room.split(":").at(-1) ?? "";
-			for (const message of notices) {
-				this.send(formatPush(roomId, message));
-			}
-			await this.syncIndex(room);
-		}
-		if (nextAt) {
-			await this.ctx.storage.setAlarm(nextAt);
+		if (check.nextAt) {
+			await this.ctx.storage.setAlarm(check.nextAt);
 		}
 	}
 

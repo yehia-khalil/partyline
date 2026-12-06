@@ -30,7 +30,7 @@ import {
 	type Rooms,
 	roomKey,
 } from "../core/app.ts";
-import { type Message, RoomLog, type SqlValue } from "../core/room-log.ts";
+import { alarmToSet, type Message, RoomLog, type SqlValue } from "../core/room-log.ts";
 import type { WebAssets } from "../core/web.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -79,19 +79,54 @@ function endStreams(key: string, frame: string | null, reason: string): void {
 }
 
 /**
- * Deletes every room idle for longer than ROOM_EXPIRY_DAYS, then posts the notice for every task
- * that has gone overdue in the rooms left. Runs at startup and then hourly.
+ * The longest the server waits between checks. setTimeout can't wait longer than about 24.8 days
+ * (a room expires 30 days after its activity by default), and an hourly check also catches up
+ * after the machine sleeps or its clock changes.
  */
-function sweepRooms(): void {
-	for (const key of log.expired(new Date(), expiryDays)) {
-		endStreams(key, null, "room expired");
-		log.delete(key);
+const MAX_CHECK_DELAY_MS = 60 * 60 * 1000;
+
+/** The pending check: its timer and the time it was asked to run at. */
+let nextCheck: { timer: NodeJS.Timeout; at: number } | null = null;
+
+/** Sets the next check to run at `at`, within MAX_CHECK_DELAY_MS, replacing any pending one. */
+function setCheck(at: number): void {
+	if (nextCheck) {
+		clearTimeout(nextCheck.timer);
 	}
-	for (const key of log.rooms()) {
-		const [team, roomId] = key.split(":");
-		for (const message of log.noticeOverdue(key)) {
+	const delay = Math.min(Math.max(at - Date.now(), 1000), MAX_CHECK_DELAY_MS);
+	const timer = setTimeout(checkRooms, delay);
+	timer.unref();
+	nextCheck = { timer, at };
+}
+
+/**
+ * Deletes every room idle for longer than ROOM_EXPIRY_DAYS, posts the notice for every task that
+ * has gone overdue in the rooms left, then sets the next check for when a room next needs one.
+ * Runs at startup, then whenever its timer fires.
+ */
+function checkRooms(): void {
+	const { deleted, kept, nextAt } = log.check(expiryDays);
+	for (const key of deleted) {
+		endStreams(key, null, "room expired");
+	}
+	for (const { room, notices } of kept) {
+		const [team, roomId] = room.split(":");
+		for (const message of notices) {
 			push(team, roomId, message);
 		}
+	}
+	setCheck(nextAt?.getTime() ?? Date.now() + MAX_CHECK_DELAY_MS);
+}
+
+/** Brings the next check forward after a room's activity or board changes, if the room needs one sooner. */
+function checkSooner(team: string, roomId: string): void {
+	const key = roomKey(team, roomId);
+	if (!log.exists(key)) {
+		return;
+	}
+	const at = alarmToSet(nextCheck?.at ?? null, log.nextCheckAt(key, expiryDays));
+	if (at !== null) {
+		setCheck(at);
 	}
 }
 
@@ -106,10 +141,12 @@ function push(team: string, roomId: string, message: Message): void {
 const rooms: Rooms = {
 	async open(team, roomId) {
 		log.open(roomKey(team, roomId));
+		checkSooner(team, roomId);
 	},
 	async post(team, roomId, sender, text): Promise<Message> {
 		const message = log.post(roomKey(team, roomId), sender, text);
 		push(team, roomId, message);
+		checkSooner(team, roomId);
 
 		return message;
 	},
@@ -123,6 +160,7 @@ const rooms: Rooms = {
 		const key = roomKey(team, roomId);
 		const { alreadyClosed } = log.close(key);
 		endStreams(key, formatClosed(roomId), "room closed");
+		checkSooner(team, roomId);
 
 		return { expiresAt: log.expiresAt(key, expiryDays).toISOString(), alreadyClosed };
 	},
@@ -132,6 +170,7 @@ const rooms: Rooms = {
 	async addTask(team, roomId, actor, task) {
 		const added = log.addTask(roomKey(team, roomId), actor, task);
 		push(team, roomId, added.message);
+		checkSooner(team, roomId);
 
 		return added.task;
 	},
@@ -140,6 +179,7 @@ const rooms: Rooms = {
 		for (const message of messages) {
 			push(team, roomId, message);
 		}
+		checkSooner(team, roomId);
 
 		return task;
 	},
@@ -245,15 +285,15 @@ server.on("upgrade", (request, socket, head) => {
 	});
 });
 
-sweepRooms();
-const sweep = setInterval(sweepRooms, 60 * 60 * 1000);
-sweep.unref();
+checkRooms();
 
 server.listen(port, () => console.log(`partyline listening on :${port}, data in ${dataDir}`));
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
 	process.on(signal, () => {
-		clearInterval(sweep);
+		if (nextCheck) {
+			clearTimeout(nextCheck.timer);
+		}
 		sockets.clients.forEach((ws) => ws.close(1001, "server shutting down"));
 		server.close(() => {
 			db.close();

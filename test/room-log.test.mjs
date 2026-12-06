@@ -748,3 +748,47 @@ test("an overdue notice the next check waits for stays at the same time while th
 	}
 	assert.equal(alarm, start.getTime() + 60_000);
 });
+
+test("check deletes expired rooms, posts the overdue notices in the rooms left, and says when to check next", () => {
+	const { db, log } = freshLog();
+	const now = new Date();
+	const today = now.toISOString().slice(0, 10);
+	const yesterday = new Date(now.getTime() - DAY).toISOString().slice(0, 10);
+	const [expired, overdue, dueToday, closed] = ["e", "o", "t", "c"].map((c) => "core:" + c.repeat(32));
+
+	log.open(expired);
+	db.prepare("UPDATE rooms SET opened_at = ? WHERE room = ?").run(daysAgo(40), expired);
+	log.open(overdue);
+	log.addTask(overdue, "alice-claude", { title: "Late", due: yesterday });
+	log.open(dueToday);
+	log.addTask(dueToday, "alice-claude", { title: "Today", due: today });
+	log.open(closed);
+	log.addTask(closed, "alice-claude", { title: "Late too", due: yesterday });
+	log.close(closed);
+
+	const { deleted, kept, nextAt } = log.check(30, now);
+	assert.deepEqual(deleted, [expired]);
+	assert.equal(log.exists(expired), false);
+	assert.deepEqual(Object.fromEntries(kept.map(({ room, notices }) => [room, notices.map((m) => m.text)])), {
+		[overdue]: [`task #1 is overdue (due ${yesterday})`],
+		[dueToday]: [],
+		[closed]: [],
+	});
+	// The earliest room's next check: the end of the due day of the task due today.
+	assert.equal(nextAt.getTime(), Date.parse(today) + DAY);
+	// Its notices are posted once.
+	assert.deepEqual(
+		log.check(30, now).kept.flatMap(({ notices }) => notices),
+		[],
+	);
+});
+
+test("check has no next time when no room is left", () => {
+	const { db, log } = freshLog();
+	assert.equal(log.check(30).nextAt, null);
+
+	log.open(ROOM);
+	db.prepare("UPDATE rooms SET opened_at = ?").run(daysAgo(40));
+	const { deleted, kept, nextAt } = log.check(30);
+	assert.deepEqual([deleted, kept, nextAt], [[ROOM], [], null]);
+});

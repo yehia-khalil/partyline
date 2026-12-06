@@ -214,22 +214,20 @@ export class Room extends DurableObject<Env> {
 	 * database rather than the object's name, which an alarm may not have.
 	 */
 	async alarm(): Promise<void> {
-		const days = this.expiryDays;
-		for (const room of this.log.expired(new Date(), days)) {
+		const { deleted, kept, nextAt } = this.log.check(this.expiryDays);
+		for (const room of deleted) {
 			this.endStreams("room expired");
-			this.log.delete(room);
 			await this.syncIndex(room);
 		}
-		for (const room of this.log.rooms()) {
+		for (const { room, notices } of kept) {
 			const roomId = room.split(":").at(-1) ?? "";
-			for (const message of this.log.noticeOverdue(room)) {
+			for (const message of notices) {
 				this.send(formatPush(roomId, message));
 			}
 			await this.syncIndex(room);
 		}
-		const next = this.log.rooms().map((room) => this.log.nextCheckAt(room, days).getTime());
-		if (next.length > 0) {
-			await this.ctx.storage.setAlarm(Math.min(...next));
+		if (nextAt) {
+			await this.ctx.storage.setAlarm(nextAt);
 		}
 	}
 

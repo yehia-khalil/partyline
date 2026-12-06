@@ -159,3 +159,43 @@ test("delivering a check ends the deleted rooms' streams with no frame and pushe
 		`${ROOM} send [partyline ${ID}] new message #4 from [board]. Call read_messages with room ${ID} and since 3 to read it.`,
 	]);
 });
+
+test("a stream gets in once with an unused ticket for the open room, and every refusal is the same null", async () => {
+	const { log, room } = freshRoom();
+	const holder = { name: "alice-claude", role: "member" };
+	assert.equal(room.admit("f".repeat(64)), null, "a room that doesn't exist");
+
+	await room.open();
+	const { ticket } = room.issueTicket(holder);
+	assert.equal(room.admit("f".repeat(64)), null, "a ticket never issued");
+	const other = new LiveRoom(log, `core:${"b".repeat(32)}`, 30, { send() {}, end() {}, holders: () => [] });
+	await other.open();
+	assert.equal(other.admit(ticket), null, "another room's ticket");
+	assert.deepEqual(room.admit(ticket), holder);
+	assert.equal(room.admit(ticket), null, "a used ticket");
+});
+
+test("a closed room lets no stream in and spends no ticket", async () => {
+	const { db, room } = freshRoom();
+	await room.open();
+	room.issueTicket({ name: "alice", role: "viewer" });
+	const [{ ticket }] = db.prepare("SELECT ticket FROM room_stream_tickets").all();
+	db.prepare("UPDATE rooms SET closed_at = ?").run(new Date().toISOString());
+
+	assert.equal(room.admit(ticket), null);
+	assert.equal(db.prepare("SELECT COUNT(*) AS n FROM room_stream_tickets").get().n, 1);
+});
+
+test("a stream that is behind gets a catch-up frame first; one that is up to date or has no since gets none", async () => {
+	const { room } = freshRoom();
+	await room.open();
+	await room.post("alice-claude", "one");
+	await room.post("alice-claude", "two");
+
+	assert.equal(
+		room.catchUp(0),
+		`[partyline ${ID}] 2 new messages since #0, latest #2. Call read_messages with room ${ID} and since 0 to read them.`,
+	);
+	assert.equal(room.catchUp(2), null);
+	assert.equal(room.catchUp(null), null);
+});

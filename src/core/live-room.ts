@@ -3,7 +3,7 @@
  * streams, then to the host's own follow-up. Node makes one per call over its single database;
  * a Cloudflare room object makes one over its own.
  */
-import { describeRoom, formatClosed, formatPush, type RoomDetail } from "./app.ts";
+import { describeRoom, formatCatchUp, formatClosed, formatPush, type RoomDetail } from "./app.ts";
 import type { Message, NewTask, RoomCheck, RoomLog, StreamHolder, Task, TaskChange, TaskEvent } from "./room-log.ts";
 
 /** A room's open streams, as the host holds them. */
@@ -121,6 +121,29 @@ export class LiveRoom {
 	/** The room in detail, with who has its streams open; null if it doesn't exist or has expired. */
 	describe(): RoomDetail | null {
 		return describeRoom(this.log, this.key, this.expiryDays, this.streams.holders());
+	}
+
+	/**
+	 * Lets a stream in: who holds it, or null to refuse. A stream opens only with an unused ticket
+	 * for this room while it is open. Every refusal is the same null, so the host answers the same
+	 * 404 and a refusal says nothing about whether the room exists. The ticket is spent only once
+	 * the room is known to be open, so a refused stream to a closed room spends none.
+	 */
+	admit(ticket: string): StreamHolder | null {
+		if (!this.log.exists(this.key) || this.log.isClosed(this.key)) {
+			return null;
+		}
+
+		return this.log.redeemTicket(this.key, ticket);
+	}
+
+	/**
+	 * The frame a newly admitted stream gets first when the watcher is behind (`since` is the last seq
+	 * it has seen), or null. The host asks for it once the stream is registered, so a message posted
+	 * in between is pushed rather than missed.
+	 */
+	catchUp(since: number | null): string | null {
+		return formatCatchUp(this.roomId, since, this.log.lastSeq(this.key));
 	}
 
 	/** A ticket that opens one stream of the room; see RoomLog.issueTicket. */

@@ -18,7 +18,6 @@ import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { type WebSocket, WebSocketServer } from "ws";
 import {
-	formatCatchUp,
 	handleRequest,
 	listTeamRooms,
 	matchSocketPath,
@@ -210,18 +209,19 @@ const sockets = new WebSocketServer({ noServer: true });
 // is the same 404, so a refusal says nothing about whether the room exists.
 server.on("upgrade", (request, socket, head) => {
 	const match = matchSocketPath(new URL(request.url ?? "/", "http://localhost"));
-	const key = match ? roomKey(match.team, match.roomId) : null;
-	const holder = key && log.exists(key) ? log.redeemTicket(key, match!.ticket) : null;
-	if (!key || !holder || log.isClosed(key)) {
+	const live = match ? room(match.team, match.roomId) : null;
+	const holder = match && live ? live.admit(match.ticket) : null;
+	if (!match || !live || !holder) {
 		socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
 		return;
 	}
 
+	const key = roomKey(match.team, match.roomId);
 	sockets.handleUpgrade(request, socket, head, (ws) => {
 		const set = listeners.get(key) ?? new Map<WebSocket, string>();
 		set.set(ws, holder.name);
 		listeners.set(key, set);
-		const catchUp = formatCatchUp(match!.roomId, match!.since, log.lastSeq(key));
+		const catchUp = live.catchUp(match.since);
 		if (catchUp) {
 			ws.send(catchUp);
 		}

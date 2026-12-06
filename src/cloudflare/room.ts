@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { formatCatchUp, matchSocketPath, parseExpiryDays, type RoomDetail } from "../core/app.ts";
+import { matchSocketPath, parseExpiryDays, type RoomDetail } from "../core/app.ts";
 import { deliverCheck, LiveRoom, type RoomStreams } from "../core/live-room.ts";
 import {
 	alarmToSet,
@@ -34,10 +34,6 @@ export class Room extends DurableObject<Env> {
 	/** The object's name is the room key, "<team>:<room id>". */
 	private get key(): string {
 		return this.ctx.id.name ?? "";
-	}
-
-	private get roomId(): string {
-		return this.key.split(":").at(-1) ?? "";
 	}
 
 	private get expiryDays(): number {
@@ -215,8 +211,9 @@ export class Room extends DurableObject<Env> {
 			return new Response("Expected a WebSocket upgrade.", { status: 426 });
 		}
 		const match = matchSocketPath(new URL(request.url));
-		const holder = match && this.log.exists(this.key) ? this.log.redeemTicket(this.key, match.ticket) : null;
-		if (!holder || this.log.isClosed(this.key)) {
+		const live = this.live;
+		const holder = match ? live.admit(match.ticket) : null;
+		if (!match || !holder) {
 			return new Response("Not found", { status: 404 });
 		}
 		await this.ensureExpiry();
@@ -224,8 +221,7 @@ export class Room extends DurableObject<Env> {
 		const [client, server] = Object.values(new WebSocketPair());
 		this.ctx.acceptWebSocket(server);
 		server.serializeAttachment(holder);
-		const since = match!.since;
-		const catchUp = formatCatchUp(this.roomId, since, this.log.lastSeq(this.key));
+		const catchUp = live.catchUp(match.since);
 		if (catchUp) {
 			server.send(catchUp);
 		}

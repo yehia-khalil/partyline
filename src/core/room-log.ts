@@ -126,6 +126,13 @@ export function alarmToSet(current: number | null, next: Date): number | null {
 	return current === null || current > next.getTime() ? next.getTime() : null;
 }
 
+/** What RoomLog.check did: the rooms it deleted, each room left with the notices it posted, and when to check next. */
+export type RoomCheck = {
+	deleted: string[];
+	kept: { room: string; notices: Message[] }[];
+	nextAt: Date | null;
+};
+
 export class RoomError extends Error {}
 
 export class RoomLog {
@@ -628,6 +635,23 @@ export class RoomLog {
 		const overdueAt = Math.max(Date.parse(first.due) + DAY_MS, now.getTime() + 60_000);
 
 		return new Date(Math.min(expiry.getTime(), overdueAt));
+	}
+
+	/**
+	 * The periodic check every host runs: deletes each room whose expiry has come, posts the overdue
+	 * notices due in the rooms left, and says when the next check is needed (the earliest of the
+	 * rooms' nextCheckAt, or null when no room is left). The host ends the deleted rooms' streams,
+	 * pushes the notices and schedules the next check.
+	 */
+	check(days: number, now = new Date()): RoomCheck {
+		const deleted = this.expired(now, days);
+		for (const room of deleted) {
+			this.delete(room);
+		}
+		const kept = this.rooms().map((room) => ({ room, notices: this.noticeOverdue(room, now) }));
+		const next = kept.map(({ room }) => this.nextCheckAt(room, days, now).getTime());
+
+		return { deleted, kept, nextAt: next.length > 0 ? new Date(Math.min(...next)) : null };
 	}
 
 	/** Open or claimed tasks with a due day not yet noticed as overdue, earliest due first. */

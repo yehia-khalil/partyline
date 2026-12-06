@@ -28,7 +28,7 @@
 		"prettier": "3.10.1",
 		"typescript": "^7.0.2",
 		"vite": "^8.4.0",
-		"wrangler": "^4.169.1"
+		"wrangler": "^4.171.0"
 	},
 	"license": "MIT",
 	"version": "0.8.1",

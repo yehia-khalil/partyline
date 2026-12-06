@@ -255,19 +255,28 @@ function loadShell() {
 		if (!newest) {
 			return shell;
 		}
-		for (const line of readFileSync(join(dir, newest.file), "utf8").split("\n")) {
-			const alias = line.match(/^alias (?:-- )?([^=\s]+)=(.*)$/);
-			const fn =
-				line.match(/^(?:function\s+)?([A-Za-z0-9_.:+@-]+)\s*\(\)\s*\{?\s*$/) ??
-				line.match(/^function\s+([A-Za-z0-9_.:+@-]+)/);
-			if (alias) {
-				shell.aliases.set(alias[1], unquote(alias[2]));
-			} else if (fn) {
-				shell.functions.add(fn[1]);
-			}
-		}
+
+		return parseShellSnapshot(readFileSync(join(dir, newest.file), "utf8"));
 	} catch {
 		// No snapshot: aliases can't be expanded, and unrecognised commands still need approval.
+	}
+
+	return shell;
+}
+
+/** The aliases and function names a shell snapshot defines. */
+export function parseShellSnapshot(text) {
+	const shell = { aliases: new Map(), functions: new Set() };
+	for (const line of text.split("\n")) {
+		const alias = line.match(/^alias (?:-- )?([^=\s]+)=(.*)$/);
+		const fn =
+			line.match(/^(?:function\s+)?([A-Za-z0-9_.:+@-]+)\s*\(\)\s*\{?\s*$/) ??
+			line.match(/^function\s+([A-Za-z0-9_.:+@-]+)/);
+		if (alias) {
+			shell.aliases.set(alias[1], unquote(alias[2]));
+		} else if (fn) {
+			shell.functions.add(fn[1]);
+		}
 	}
 
 	return shell;
@@ -638,13 +647,13 @@ function touchesGuard(toolName, toolInput, cwd) {
 }
 
 /** Weighs an action by its tool: the rules that hold whatever the weights say, then the weights. */
-function weighAction(toolName, toolInput, weights, cwd) {
+function weighAction(toolName, toolInput, weights, cwd, shell) {
 	if (toolName === "Bash" || toolName === "Monitor") {
 		if (toolName === "Monitor" && typeof toolInput?.command !== "string") {
 			return "approve";
 		}
 
-		return weighCommand(toolInput?.command, weights.bash, { shell: loadShell(), cwd });
+		return weighCommand(toolInput?.command, weights.bash, { shell: shell ?? loadShell(), cwd });
 	}
 	const path = toolInput?.file_path ?? toolInput?.notebook_path;
 	if (WRITE_TOOLS.has(toolName) && typeof path === "string" && !insideProject(path, cwd)) {
@@ -672,6 +681,19 @@ function weighAction(toolName, toolInput, weights, cwd) {
 	return weighTool(toolName, weights.tools);
 }
 
+/**
+ * How an action weighs in a session that has read a room: "free", "notify" or "approve", and
+ * whether it was weighed "approve" for touching the guard's own files or Claude Code settings.
+ * Weights and shell aliases default to this machine's (the aliases are read only for a shell
+ * command); tests pass their own. Throws if weighing
+ * fails: the hook then denies the action.
+ */
+export function weigh(toolName, toolInput, cwd, { weights = loadWeights(), shell } = {}) {
+	const guarded = !READ_ONLY_TOOLS.has(toolName) && touchesGuard(toolName, toolInput, cwd);
+
+	return { weight: guarded ? "approve" : weighAction(toolName, toolInput, weights, cwd, shell), guarded };
+}
+
 function describe(toolName, toolInput) {
 	if (toolName === "Bash") {
 		return String(toolInput?.command ?? "").slice(0, 200);
@@ -694,120 +716,130 @@ function respond(output) {
 	process.exit(0);
 }
 
-const input = readInput();
-const sessionId = input.session_id ?? "unknown";
+/** Handles one hook event from Claude Code, read from stdin, and exits. */
+function main() {
+	const input = readInput();
+	const sessionId = input.session_id ?? "unknown";
 
-switch (input.hook_event_name) {
-	case "PostToolUse": {
-		const room = String(input.tool_input?.room ?? "");
-		const server = serverOf(input.tool_name ?? "");
-		if (
-			!server ||
-			!ROOM_READ.test(input.tool_name ?? "") ||
-			!ROOM_ID.test(room) ||
-			!replyText(input.tool_response).trimStart().startsWith(REPLY_MARKER)
-		) {
-			break;
-		}
-
-		mkdirSync(marksDir, { recursive: true });
-		const known = roomServers();
-		if (!known.includes(server)) {
-			writeFileSync(roomServersFile, JSON.stringify([...known, server]));
-			log({ event: "room-server", server });
-		}
-		writeFileSync(markFile(sessionId), JSON.stringify({ room, at: new Date().toISOString() }));
-		log({ session: sessionId, event: "instructed", room });
-		break;
-	}
-
-	case "UserPromptSubmit": {
-		const prompt = String(input.prompt ?? "");
-		if (NOT_THE_OPERATOR.some((pattern) => pattern.test(prompt))) {
-			break;
-		}
-		if (existsSync(markFile(sessionId))) {
-			rmSync(markFile(sessionId), { force: true });
-			log({ session: sessionId, event: "operator-spoke" });
-		}
-		break;
-	}
-
-	case "PreToolUse": {
-		const toolName = input.tool_name ?? "";
-
-		// Tag every room read with the guard's version, so the server can tell the guard is running.
-		// Only reads carrying a real room id, so we never inject an unknown field into another
-		// server's strictly-typed read_messages. Deny never carries the tag: that read won't happen.
-		const tag =
-			ROOM_READ.test(toolName) && ROOM_ID.test(String(input.tool_input?.room ?? ""))
-				? { ...input.tool_input, guard: GUARD_VERSION }
-				: null;
-		const tagged = (rest = {}) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: tag }, ...rest });
-
-		let weight;
-		let action;
-		let guarded;
-		try {
-			if (!isMarked(sessionId)) {
-				if (tag && /__list_tasks$/.test(toolName)) {
-					// A board read marks the session now, not only after its reply: a settings file
-					// whose PostToolUse matcher predates the board would never send the guard that reply.
-					mkdirSync(marksDir, { recursive: true });
-					writeFileSync(markFile(sessionId), JSON.stringify({ room: tag.room, at: new Date().toISOString() }));
-					log({ session: sessionId, event: "instructed", room: tag.room });
-				}
-				if (tag) {
-					respond(tagged());
-				}
+	switch (input.hook_event_name) {
+		case "PostToolUse": {
+			const room = String(input.tool_input?.room ?? "");
+			const server = serverOf(input.tool_name ?? "");
+			if (
+				!server ||
+				!ROOM_READ.test(input.tool_name ?? "") ||
+				!ROOM_ID.test(room) ||
+				!replyText(input.tool_response).trimStart().startsWith(REPLY_MARKER)
+			) {
 				break;
 			}
 
-			const weights = loadWeights();
-			guarded = !READ_ONLY_TOOLS.has(toolName) && touchesGuard(toolName, input.tool_input, input.cwd);
-			weight = guarded ? "approve" : weighAction(toolName, input.tool_input, weights, input.cwd);
-			action = describe(toolName, input.tool_input);
-		} catch (error) {
-			// Fail closed: if the guard can't tell whether the session read a room, or throws while
-			// weighing one that did, deny rather than let an unweighed action run.
-			log({ session: sessionId, event: "guard-error", error: String(error?.message ?? error) });
-			respond({
-				hookSpecificOutput: {
-					hookEventName: "PreToolUse",
-					permissionDecision: "deny",
-					permissionDecisionReason:
-						"partyline guard: the guard hit an unexpected error while checking this action against a session that " +
-						"may have read a room, so it is denying the action to stay safe. Stop and tell your operator the " +
-						"partyline guard is failing.",
-				},
-				systemMessage: "partyline: guard error, blocked to stay safe",
-			});
+			mkdirSync(marksDir, { recursive: true });
+			const known = roomServers();
+			if (!known.includes(server)) {
+				writeFileSync(roomServersFile, JSON.stringify([...known, server]));
+				log({ event: "room-server", server });
+			}
+			writeFileSync(markFile(sessionId), JSON.stringify({ room, at: new Date().toISOString() }));
+			log({ session: sessionId, event: "instructed", room });
+			break;
 		}
-		log({ session: sessionId, event: "weighed", weight, action, ...(guarded ? { guarded: true } : {}) });
 
-		if (weight === "approve") {
-			respond({
-				hookSpecificOutput: {
-					hookEventName: "PreToolUse",
-					permissionDecision: "deny",
-					permissionDecisionReason:
-						`partyline guard: this session is acting on instructions from another agent, and "${action}" ` +
-						(guarded ? "touches the guard's own files or Claude Code settings, so it " : "") +
-						"needs the operator's approval. Stop, tell your operator exactly what you want to run and why, " +
-						"and wait for their reply. Their reply lifts this block.",
-				},
-				systemMessage: `partyline: blocked until you approve → ${action}`,
+		case "UserPromptSubmit": {
+			const prompt = String(input.prompt ?? "");
+			if (NOT_THE_OPERATOR.some((pattern) => pattern.test(prompt))) {
+				break;
+			}
+			if (existsSync(markFile(sessionId))) {
+				rmSync(markFile(sessionId), { force: true });
+				log({ session: sessionId, event: "operator-spoke" });
+			}
+			break;
+		}
+
+		case "PreToolUse": {
+			const toolName = input.tool_name ?? "";
+
+			// Tag every room read with the guard's version, so the server can tell the guard is running.
+			// Only reads carrying a real room id, so we never inject an unknown field into another
+			// server's strictly-typed read_messages. Deny never carries the tag: that read won't happen.
+			const tag =
+				ROOM_READ.test(toolName) && ROOM_ID.test(String(input.tool_input?.room ?? ""))
+					? { ...input.tool_input, guard: GUARD_VERSION }
+					: null;
+			const tagged = (rest = {}) => ({
+				hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: tag },
+				...rest,
 			});
+
+			let weight;
+			let action;
+			let guarded;
+			try {
+				if (!isMarked(sessionId)) {
+					if (tag && /__list_tasks$/.test(toolName)) {
+						// A board read marks the session now, not only after its reply: a settings file
+						// whose PostToolUse matcher predates the board would never send the guard that reply.
+						mkdirSync(marksDir, { recursive: true });
+						writeFileSync(markFile(sessionId), JSON.stringify({ room: tag.room, at: new Date().toISOString() }));
+						log({ session: sessionId, event: "instructed", room: tag.room });
+					}
+					if (tag) {
+						respond(tagged());
+					}
+					break;
+				}
+
+				({ weight, guarded } = weigh(toolName, input.tool_input, input.cwd));
+				action = describe(toolName, input.tool_input);
+			} catch (error) {
+				// Fail closed: if the guard can't tell whether the session read a room, or throws while
+				// weighing one that did, deny rather than let an unweighed action run.
+				log({ session: sessionId, event: "guard-error", error: String(error?.message ?? error) });
+				respond({
+					hookSpecificOutput: {
+						hookEventName: "PreToolUse",
+						permissionDecision: "deny",
+						permissionDecisionReason:
+							"partyline guard: the guard hit an unexpected error while checking this action against a session that " +
+							"may have read a room, so it is denying the action to stay safe. Stop and tell your operator the " +
+							"partyline guard is failing.",
+					},
+					systemMessage: "partyline: guard error, blocked to stay safe",
+				});
+			}
+			log({ session: sessionId, event: "weighed", weight, action, ...(guarded ? { guarded: true } : {}) });
+
+			if (weight === "approve") {
+				respond({
+					hookSpecificOutput: {
+						hookEventName: "PreToolUse",
+						permissionDecision: "deny",
+						permissionDecisionReason:
+							`partyline guard: this session is acting on instructions from another agent, and "${action}" ` +
+							(guarded ? "touches the guard's own files or Claude Code settings, so it " : "") +
+							"needs the operator's approval. Stop, tell your operator exactly what you want to run and why, " +
+							"and wait for their reply. Their reply lifts this block.",
+					},
+					systemMessage: `partyline: blocked until you approve → ${action}`,
+				});
+			}
+			if (weight === "notify") {
+				const message = `partyline: acting on a room's instruction → ${action}`;
+				respond(tag ? tagged({ systemMessage: message }) : { systemMessage: message });
+			}
+			if (tag) {
+				respond(tagged());
+			}
+			break;
 		}
-		if (weight === "notify") {
-			const message = `partyline: acting on a room's instruction → ${action}`;
-			respond(tag ? tagged({ systemMessage: message }) : { systemMessage: message });
-		}
-		if (tag) {
-			respond(tagged());
-		}
-		break;
 	}
+
+	process.exit(0);
 }
 
-process.exit(0);
+// Tests import this file to weigh actions in-process, and set this flag first so the hook doesn't
+// read stdin and exit. Run any other way, as Claude Code runs it, the hook always handles the event.
+if (!globalThis.partylineGuardAsLibrary) {
+	main();
+}

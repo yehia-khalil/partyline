@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
-import { markedSession } from "./harness.mjs";
+import { inProcessSession } from "./harness.mjs";
 
 const { blocked, allowed } = JSON.parse(readFileSync(new URL("./attacks.json", import.meta.url), "utf8"));
-const session = markedSession();
+// Weighed in-process for speed; room-guard.test.mjs checks the hook process weighs a sample the same.
+const session = await inProcessSession();
 after(session.cleanup);
 
 const label = (action) => (typeof action === "string" ? action : `${action.tool} ${JSON.stringify(action.input)}`);

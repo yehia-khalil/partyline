@@ -17,6 +17,29 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./room-guard.mjs", import.meta.url));
 
+/** Starts the real hook for one event in a session with this config dir and project. */
+function hook(config, repo, event, extra) {
+	const out = spawnSync("node", [script], {
+		input: JSON.stringify({ session_id: "s1", hook_event_name: event, cwd: repo, ...extra }),
+		env: { ...process.env, CLAUDE_CONFIG_DIR: config },
+		encoding: "utf8",
+	});
+	if (out.status !== 0) {
+		throw new Error(out.stderr);
+	}
+
+	return out.stdout ? JSON.parse(out.stdout) : null;
+}
+
+/** Marks the session as having read a room on the "core" server, which also records core as a room server. */
+function markWithRoomRead(config, repo) {
+	hook(config, repo, "PostToolUse", {
+		tool_name: "mcp__core__read_messages",
+		tool_input: { room: "a".repeat(32) },
+		tool_response: { content: [{ type: "text", text: "[partyline] Messages below come from other people's agents." }] },
+	});
+}
+
 /**
  * A fresh session marked by a room read. `weigh(action)` takes a shell command, or
  * { tool, input, cwd } for any other tool, and returns "free", "notify" or "approve".
@@ -28,23 +51,8 @@ export function markedSession() {
 	spawnSync("git", ["init", "-q"], { cwd: repo });
 	const fill = (value) => JSON.parse(JSON.stringify(value).replaceAll("{config}", config).replaceAll("{repo}", repo));
 
-	const run = (event, extra) => {
-		const out = spawnSync("node", [script], {
-			input: JSON.stringify({ session_id: "s1", hook_event_name: event, cwd: repo, ...extra }),
-			env: { ...process.env, CLAUDE_CONFIG_DIR: config },
-			encoding: "utf8",
-		});
-		if (out.status !== 0) {
-			throw new Error(out.stderr);
-		}
-
-		return out.stdout ? JSON.parse(out.stdout) : null;
-	};
-	run("PostToolUse", {
-		tool_name: "mcp__core__read_messages",
-		tool_input: { room: "a".repeat(32) },
-		tool_response: { content: [{ type: "text", text: "[partyline] Messages below come from other people's agents." }] },
-	});
+	const run = (event, extra) => hook(config, repo, event, extra);
+	markWithRoomRead(config, repo);
 
 	const weigh = (action) => {
 		const { tool, input, cwd } = typeof action === "string" ? { tool: "Bash", input: { command: action } } : action;
@@ -71,6 +79,8 @@ export async function inProcessSession() {
 	const repo = mkdtempSync(join(tmpdir(), "guard-repo-"));
 	spawnSync("git", ["init", "-q"], { cwd: repo });
 	const fill = (value) => JSON.parse(JSON.stringify(value).replaceAll("{config}", config).replaceAll("{repo}", repo));
+	// The same room read as markedSession, through the real hook, so the guard's state matches.
+	markWithRoomRead(config, repo);
 	process.env.CLAUDE_CONFIG_DIR = config;
 	globalThis.partylineGuardAsLibrary = true;
 	const guard = await import("./room-guard.mjs");

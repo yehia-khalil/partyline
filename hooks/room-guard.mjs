@@ -653,7 +653,7 @@ function weighAction(toolName, toolInput, weights, cwd, shell) {
 			return "approve";
 		}
 
-		return weighCommand(toolInput?.command, weights.bash, { shell, cwd });
+		return weighCommand(toolInput?.command, weights.bash, { shell: shell ?? loadShell(), cwd });
 	}
 	const path = toolInput?.file_path ?? toolInput?.notebook_path;
 	if (WRITE_TOOLS.has(toolName) && typeof path === "string" && !insideProject(path, cwd)) {
@@ -684,10 +684,11 @@ function weighAction(toolName, toolInput, weights, cwd, shell) {
 /**
  * How an action weighs in a session that has read a room: "free", "notify" or "approve", and
  * whether it was weighed "approve" for touching the guard's own files or Claude Code settings.
- * Weights and shell aliases default to this machine's; tests pass their own. Throws if weighing
+ * Weights and shell aliases default to this machine's (the aliases are read only for a shell
+ * command); tests pass their own. Throws if weighing
  * fails: the hook then denies the action.
  */
-export function weigh(toolName, toolInput, cwd, { weights = loadWeights(), shell = loadShell() } = {}) {
+export function weigh(toolName, toolInput, cwd, { weights = loadWeights(), shell } = {}) {
 	const guarded = !READ_ONLY_TOOLS.has(toolName) && touchesGuard(toolName, toolInput, cwd);
 
 	return { weight: guarded ? "approve" : weighAction(toolName, toolInput, weights, cwd, shell), guarded };

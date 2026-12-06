@@ -751,7 +751,8 @@ test("an overdue notice the next check waits for stays at the same time while th
 
 test("check deletes expired rooms, posts the overdue notices in the rooms left, and says when to check next", () => {
 	const { db, log } = freshLog();
-	const now = new Date();
+	// Midday UTC: in the last minute of a day, a notice due that day would be checked a minute out instead.
+	const now = new Date(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`);
 	const today = now.toISOString().slice(0, 10);
 	const yesterday = new Date(now.getTime() - DAY).toISOString().slice(0, 10);
 	const [expired, overdue, dueToday, closed] = ["e", "o", "t", "c"].map((c) => "core:" + c.repeat(32));

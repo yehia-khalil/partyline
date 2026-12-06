@@ -17,17 +17,12 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { type WebSocket, WebSocketServer } from "ws";
-import {
-	handleRequest,
-	listTeamRooms,
-	matchSocketPath,
-	parseExpiryDays,
-	parseTeams,
-	type Rooms,
-	roomKey,
-} from "../core/app.ts";
+import { handleRequest, parseExpiryDays } from "../core/app.ts";
+import { parseTeams } from "../core/auth.ts";
 import { deliverCheck, LiveRoom, type RoomStreams } from "../core/live-room.ts";
 import { alarmToSet, RoomLog, type SqlValue } from "../core/room-log.ts";
+import { listTeamRooms, type Rooms, roomKey } from "../core/rooms.ts";
+import { matchSocketPath } from "../core/streams.ts";
 import type { WebAssets } from "../core/web.ts";
 
 const port = Number(process.env.PORT ?? 8787);

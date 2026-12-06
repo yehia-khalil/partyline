@@ -3,7 +3,8 @@
  * streams, then to the host's own follow-up. Node makes one per call over its single database;
  * a Cloudflare room object makes one over its own.
  */
-import { describeRoom, formatCatchUp, formatClosed, formatPush, type RoomDetail } from "./app.ts";
+import { describeRoom, parseRoomKey, type RoomDetail } from "./rooms.ts";
+import { formatCatchUp, formatClosed, formatPush } from "./streams.ts";
 import type { Message, NewTask, RoomCheck, RoomLog, StreamHolder, Task, TaskChange, TaskEvent } from "./room-log.ts";
 
 /** A room's open streams, as the host holds them. */
@@ -14,11 +15,6 @@ export interface RoomStreams {
 	end(reason: string): void;
 	/** The name of whoever holds each open stream, one entry per stream. */
 	holders(): string[];
-}
-
-/** The room ID part of a room key, "<team>:<room id>". */
-function roomIdOf(key: string): string {
-	return key.slice(key.lastIndexOf(":") + 1);
 }
 
 export class LiveRoom {
@@ -48,7 +44,7 @@ export class LiveRoom {
 	}
 
 	private get roomId(): string {
-		return roomIdOf(this.key);
+		return parseRoomKey(this.key).roomId;
 	}
 
 	private push(message: Message): void {
@@ -160,7 +156,7 @@ export function deliverCheck({ deleted, kept }: RoomCheck, streamsOf: (key: stri
 	for (const { room, notices } of kept) {
 		const streams = streamsOf(room);
 		for (const message of notices) {
-			streams.send(formatPush(roomIdOf(room), message));
+			streams.send(formatPush(parseRoomKey(room).roomId, message));
 		}
 	}
 }

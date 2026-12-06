@@ -1,4 +1,6 @@
-import { handleRequest, matchSocketPath, parseExpiryDays, type Rooms, roomKey } from "../core/app.ts";
+import { handleRequest, parseExpiryDays } from "../core/app.ts";
+import { type Rooms, roomKey } from "../core/rooms.ts";
+import { matchSocketPath } from "../core/streams.ts";
 import type { WebAssets } from "../core/web.ts";
 import type { Room } from "./room.ts";
 // Built by Vite from src/web (npm run build), then bundled as text by the rules in wrangler.jsonc.

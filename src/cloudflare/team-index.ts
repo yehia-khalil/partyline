@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { parseExpiryDays, type RoomEntry, roomList } from "../core/app.ts";
+import { parseExpiryDays } from "../core/app.ts";
+import { type RoomEntry, roomList } from "../core/rooms.ts";
 import { RoomIndex } from "../core/room-index.ts";
 import type { RoomSummary } from "../core/room-log.ts";
 

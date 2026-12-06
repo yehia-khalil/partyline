@@ -18,10 +18,7 @@ import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { type WebSocket, WebSocketServer } from "ws";
 import {
-	describeRoom,
 	formatCatchUp,
-	formatClosed,
-	formatPush,
 	handleRequest,
 	listTeamRooms,
 	matchSocketPath,
@@ -30,7 +27,8 @@ import {
 	type Rooms,
 	roomKey,
 } from "../core/app.ts";
-import { alarmToSet, type Message, RoomLog, type SqlValue } from "../core/room-log.ts";
+import { deliverCheck, LiveRoom, type RoomStreams } from "../core/live-room.ts";
+import { alarmToSet, RoomLog, type SqlValue } from "../core/room-log.ts";
 import type { WebAssets } from "../core/web.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -67,15 +65,24 @@ const assets: WebAssets = { html: webFile("index.html"), css: webFile("app.css")
 /** Each room's open streams, with the name of whoever holds each one. */
 const listeners = new Map<string, Map<WebSocket, string>>();
 
-/** Ends a room's open streams, after an optional last frame. */
-function endStreams(key: string, frame: string | null, reason: string): void {
-	for (const socket of listeners.get(key)?.keys() ?? []) {
-		if (frame) {
-			socket.send(frame);
-		}
-		socket.close(1000, reason);
-	}
-	listeners.delete(key);
+/** A room's open streams, as LiveRoom and the room check reach them. */
+function streamsOf(key: string): RoomStreams {
+	return {
+		send(frame) {
+			for (const socket of listeners.get(key)?.keys() ?? []) {
+				socket.send(frame);
+			}
+		},
+		end(reason) {
+			for (const socket of listeners.get(key)?.keys() ?? []) {
+				socket.close(1000, reason);
+			}
+			listeners.delete(key);
+		},
+		holders() {
+			return [...(listeners.get(key)?.values() ?? [])];
+		},
+	};
 }
 
 /**
@@ -105,22 +112,13 @@ function setCheck(at: number): void {
  * Runs at startup, then whenever its timer fires.
  */
 function checkRooms(): void {
-	const { deleted, kept, nextAt } = log.check(expiryDays);
-	for (const key of deleted) {
-		endStreams(key, null, "room expired");
-	}
-	for (const { room, notices } of kept) {
-		const [team, roomId] = room.split(":");
-		for (const message of notices) {
-			push(team, roomId, message);
-		}
-	}
-	setCheck(nextAt?.getTime() ?? Date.now() + MAX_CHECK_DELAY_MS);
+	const check = log.check(expiryDays);
+	deliverCheck(check, streamsOf);
+	setCheck(check.nextAt?.getTime() ?? Date.now() + MAX_CHECK_DELAY_MS);
 }
 
 /** Brings the next check forward after a room's activity or board changes, if the room needs one sooner. */
-function checkSooner(team: string, roomId: string): void {
-	const key = roomKey(team, roomId);
+function checkSooner(key: string): void {
 	if (!log.exists(key)) {
 		return;
 	}
@@ -130,76 +128,27 @@ function checkSooner(team: string, roomId: string): void {
 	}
 }
 
-/** Pushes the notice for a new message, including a board line, to the room's open streams. */
-function push(team: string, roomId: string, message: Message): void {
-	const pushed = formatPush(roomId, message);
-	for (const socket of listeners.get(roomKey(team, roomId))?.keys() ?? []) {
-		socket.send(pushed);
-	}
+/** One room over the shared database. Cheap: it only holds references to what already exists. */
+function room(team: string, roomId: string): LiveRoom {
+	const key = roomKey(team, roomId);
+
+	return new LiveRoom(log, key, expiryDays, streamsOf(key), () => checkSooner(key));
 }
 
 const rooms: Rooms = {
-	async open(team, roomId) {
-		log.open(roomKey(team, roomId));
-		checkSooner(team, roomId);
-	},
-	async post(team, roomId, sender, text): Promise<Message> {
-		const message = log.post(roomKey(team, roomId), sender, text);
-		push(team, roomId, message);
-		checkSooner(team, roomId);
-
-		return message;
-	},
-	async read(team, roomId, since, limit) {
-		return log.read(roomKey(team, roomId), since, limit);
-	},
-	async lastSeq(team, roomId) {
-		return log.lastSeq(roomKey(team, roomId));
-	},
-	async close(team, roomId) {
-		const key = roomKey(team, roomId);
-		const { alreadyClosed } = log.close(key);
-		endStreams(key, formatClosed(roomId), "room closed");
-		checkSooner(team, roomId);
-
-		return { expiresAt: log.expiresAt(key, expiryDays).toISOString(), alreadyClosed };
-	},
-	async isClosed(team, roomId) {
-		return log.isClosed(roomKey(team, roomId));
-	},
-	async addTask(team, roomId, actor, task) {
-		const added = log.addTask(roomKey(team, roomId), actor, task);
-		push(team, roomId, added.message);
-		checkSooner(team, roomId);
-
-		return added.task;
-	},
-	async updateTask(team, roomId, actor, number, change) {
-		const { task, messages } = log.updateTask(roomKey(team, roomId), actor, number, change);
-		for (const message of messages) {
-			push(team, roomId, message);
-		}
-		checkSooner(team, roomId);
-
-		return task;
-	},
-	async listTasks(team, roomId, includeConfirmed) {
-		return log.listTasks(roomKey(team, roomId), includeConfirmed);
-	},
-	async getTask(team, roomId, number) {
-		return log.getTask(roomKey(team, roomId), number);
-	},
-	async listRooms(team) {
-		return listTeamRooms(log, team, expiryDays);
-	},
-	async describeRoom(team, roomId) {
-		const key = roomKey(team, roomId);
-
-		return describeRoom(log, key, expiryDays, [...(listeners.get(key)?.values() ?? [])]);
-	},
-	async issueTicket(team, roomId, holder) {
-		return log.issueTicket(roomKey(team, roomId), holder);
-	},
+	open: async (team, roomId) => room(team, roomId).open(),
+	post: async (team, roomId, sender, text) => room(team, roomId).post(sender, text),
+	read: async (team, roomId, since, limit) => room(team, roomId).read(since, limit),
+	lastSeq: async (team, roomId) => room(team, roomId).lastSeq(),
+	close: async (team, roomId) => room(team, roomId).close(),
+	isClosed: async (team, roomId) => room(team, roomId).isClosed(),
+	addTask: async (team, roomId, actor, task) => room(team, roomId).addTask(actor, task),
+	updateTask: async (team, roomId, actor, number, change) => room(team, roomId).updateTask(actor, number, change),
+	listTasks: async (team, roomId, includeConfirmed) => room(team, roomId).listTasks(includeConfirmed),
+	getTask: async (team, roomId, number) => room(team, roomId).getTask(number),
+	listRooms: async (team) => listTeamRooms(log, team, expiryDays),
+	describeRoom: async (team, roomId) => room(team, roomId).describe(),
+	issueTicket: async (team, roomId, holder) => room(team, roomId).issueTicket(holder),
 };
 
 function originOf(request: IncomingMessage): string {

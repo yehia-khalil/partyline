@@ -198,14 +198,25 @@ const server = createServer(async (request, out) => {
 	}
 });
 
-const sockets = new WebSocketServer({ noServer: true });
+// A stream only carries notices to the client, so it reads nothing bigger than a close frame.
+const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 });
 
 // A stream opens only with an unused ticket for its room. Every refusal, a missing room included,
 // is the same 404, so a refusal says nothing about whether the room exists.
+// Nothing a client sends here may throw out of the handler: an error on the raw socket, an
+// unparseable path or a bad frame on an open stream would otherwise stop the whole server.
 server.on("upgrade", (request, socket, head) => {
-	const match = matchSocketPath(new URL(request.url ?? "/", "http://localhost"));
-	const live = match ? room(match.team, match.roomId) : null;
-	const holder = match && live ? live.admit(match.ticket) : null;
+	socket.on("error", () => socket.destroy());
+	let match: ReturnType<typeof matchSocketPath>;
+	let live: LiveRoom | null = null;
+	let holder: ReturnType<LiveRoom["admit"]> = null;
+	try {
+		match = matchSocketPath(new URL(request.url ?? "/", "http://localhost"));
+		live = match ? room(match.team, match.roomId) : null;
+		holder = match && live ? live.admit(match.ticket) : null;
+	} catch {
+		match = null;
+	}
 	if (!match || !live || !holder) {
 		socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
 		return;
@@ -220,6 +231,7 @@ server.on("upgrade", (request, socket, head) => {
 		if (catchUp) {
 			ws.send(catchUp);
 		}
+		ws.on("error", () => ws.terminate());
 		ws.on("close", () => {
 			set.delete(ws);
 			if (set.size === 0) {

@@ -9,6 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import WebSocketClient from "ws";
@@ -816,6 +817,72 @@ test("a stream opens only with an unused ticket for its room, and every refusal 
 	assert.notEqual(again, wsUrl);
 	assert.equal(await streamAnswer(again), "opened");
 });
+
+/** Sends raw bytes to the server and waits until it closes the connection or a moment passes. */
+function sendRaw(bytes, reset = false) {
+	return new Promise((resolve) => {
+		const socket = connect(Number(new URL(base).port), "127.0.0.1");
+		socket.on("error", () => {});
+		socket.on("close", resolve);
+		socket.on("connect", () => {
+			socket.write(bytes);
+			if (reset) {
+				socket.resetAndDestroy();
+			} else {
+				setTimeout(() => socket.destroy(), 300);
+			}
+		});
+	});
+}
+
+const isUp = async () => (await fetch(`${base}/`)).status === 200;
+
+test(
+	"an upgrade with a path that isn't a URL is refused, and the Node server keeps running",
+	{ skip: Boolean(remote) },
+	async () => {
+		await sendRaw("GET // HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+		assert.ok(await isUp());
+	},
+);
+
+test(
+	"a client that resets its socket mid-upgrade doesn't stop the Node server",
+	{ skip: Boolean(remote) },
+	async () => {
+		const upgrade =
+			`GET /t/core/rooms/${"0".repeat(32)}/ws?ticket=${"0".repeat(64)} HTTP/1.1\r\nHost: x\r\n` +
+			"Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+		for (let i = 0; i < 20; i++) {
+			await sendRaw(upgrade, true);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		assert.ok(await isUp());
+	},
+);
+
+test(
+	"a malformed or oversized frame from a stream holder closes only that stream",
+	{ skip: Boolean(remote) },
+	async () => {
+		for (const frame of [
+			// An unmasked client frame is a protocol error.
+			Buffer.from([0x81, 0x01, 0x41]),
+			// A masked text frame announcing 4 KiB, over the stream's 1 KiB limit.
+			Buffer.from([0x81, 0xfe, 0x10, 0x00, 0, 0, 0, 0]),
+		]) {
+			const { wsUrl } = await createRoom();
+			const ws = new WebSocketClient(wsUrl);
+			ws.on("error", () => {});
+			await new Promise((resolve) => ws.on("open", resolve));
+			const closed = new Promise((resolve) => ws.on("close", resolve));
+			ws._socket.write(frame);
+			await closed;
+			assert.ok(await isUp());
+		}
+	},
+);
 
 test("a viewer gets a stream ticket from the API, and the room shows who has a stream open", async () => {
 	const { roomId } = await createRoom();

@@ -1,4 +1,5 @@
 import { handleRequest, parseExpiryDays } from "../core/app.ts";
+import { parseTeams } from "../core/auth.ts";
 import { type Rooms, roomKey } from "../core/rooms.ts";
 import { matchSocketPath } from "../core/streams.ts";
 import type { WebAssets } from "../core/web.ts";
@@ -27,6 +28,16 @@ function teamIndex(env: Env, team: string) {
  */
 function isIndexed(env: Env, team: string, roomId: string): Promise<boolean> {
 	return teamIndex(env, team).has(roomId);
+}
+
+/** Whether TEAMS names this team. A bad TEAMS names none, so streams fail closed like every other call. */
+function isTeam(env: Env, team: string): boolean {
+	try {
+		return parseTeams(env.TEAMS).some((credential) => credential.team === team);
+	} catch (error) {
+		console.error(`partyline: ${(error as Error).message}`);
+		return false;
+	}
 }
 
 function roomsOn(env: Env): Rooms {
@@ -61,10 +72,12 @@ export default {
 		}
 
 		// A stream needs a ticket, which only a member's or viewer's own token can get. Any refusal,
-		// an unknown room included, is the same 404, and a room missing from the index is never reached.
+		// an unknown room included, is the same 404. A team missing from TEAMS is refused before its
+		// index is asked, and a room missing from the index is never reached, so a made-up URL
+		// creates no Durable Object.
 		const socket = matchSocketPath(url);
 		if (socket) {
-			if (!(await isIndexed(env, socket.team, socket.roomId))) {
+			if (!isTeam(env, socket.team) || !(await isIndexed(env, socket.team, socket.roomId))) {
 				return new Response("Not found", { status: 404 });
 			}
 

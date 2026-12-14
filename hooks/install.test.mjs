@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -102,4 +112,41 @@ test("the guard sees every MCP tool's reply", () => {
 	install(clone(), configDir);
 	const settings = JSON.parse(readFileSync(join(configDir, "settings.json"), "utf8"));
 	assert.equal(settings.hooks.PostToolUse.at(-1).matcher, "^mcp__.+__.+$");
+});
+
+test("install refuses to write settings.json through a symlink, and leaves its target alone", () => {
+	const configDir = mkdtempSync(join(tmpdir(), "guard-config-"));
+	const outside = join(tmpdir(), `partyline-outside-settings-${process.pid}-${Date.now()}.json`);
+	writeFileSync(outside, "{}\n");
+	symlinkSync(outside, join(configDir, "settings.json"));
+
+	const run = spawnSync("node", [join(hooks, "install.mjs")], {
+		env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+		encoding: "utf8",
+	});
+
+	assert.notEqual(run.status, 0);
+	assert.match(run.stderr, /Refusing to write .*: it is a symlink/);
+	assert.ok(lstatSync(join(configDir, "settings.json")).isSymbolicLink());
+	assert.equal(readFileSync(outside, "utf8"), "{}\n");
+	rmSync(outside);
+});
+
+test("install refuses to write the guard script through a symlink, and leaves its target alone", () => {
+	const configDir = mkdtempSync(join(tmpdir(), "guard-config-"));
+	mkdirSync(join(configDir, "partyline"), { recursive: true });
+	const outside = join(tmpdir(), `partyline-outside-guard-${process.pid}-${Date.now()}.mjs`);
+	writeFileSync(outside, "not the guard\n");
+	symlinkSync(outside, join(configDir, "partyline", "room-guard.mjs"));
+
+	const run = spawnSync("node", [join(hooks, "install.mjs")], {
+		env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+		encoding: "utf8",
+	});
+
+	assert.notEqual(run.status, 0);
+	assert.match(run.stderr, /Refusing to write .*: it is a symlink/);
+	assert.ok(lstatSync(join(configDir, "partyline", "room-guard.mjs")).isSymbolicLink());
+	assert.equal(readFileSync(outside, "utf8"), "not the guard\n");
+	rmSync(outside);
 });

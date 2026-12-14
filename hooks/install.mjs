@@ -15,9 +15,14 @@
  *
  * Safe to rerun: it replaces its own entries and leaves every other hook alone.
  * A backup of each settings file is written next to it first.
+ *
+ * Every file this installs is written to a fresh temp name next to it and renamed into place,
+ * never opened at its final path: a symlink planted at that path is refused rather than
+ * followed, and a reader never sees a half-written file.
  */
+import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,10 +44,45 @@ const entries = {
 
 const isOurs = (group) => (group.hooks ?? []).some((hook) => String(hook.command ?? "").includes("room-guard.mjs"));
 
+/** The file's content, or undefined if it doesn't exist. Never follows a symlink's content blindly. */
+function readIfExists(path) {
+	try {
+		return readFileSync(path);
+	} catch (error) {
+		if (error.code === "ENOENT") {
+			return undefined;
+		}
+		throw error;
+	}
+}
+
+/** Throws if path exists and is a symlink: this installer never writes through one. */
+function refuseSymlink(path) {
+	let stat;
+	try {
+		stat = lstatSync(path);
+	} catch {
+		return;
+	}
+	if (stat.isSymbolicLink()) {
+		throw new Error(`Refusing to write ${path}: it is a symlink`);
+	}
+}
+
+/** Writes content to path by renaming a fresh temp file into place, so the write is atomic and
+ *  never opens path itself (a symlink there is refused, not followed). */
+function atomicWrite(path, content) {
+	refuseSymlink(path);
+	const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+	writeFileSync(tmp, content);
+	renameSync(tmp, path);
+}
+
 for (const target of targets) {
-	const settings = existsSync(target) ? JSON.parse(readFileSync(target, "utf8")) : {};
-	if (existsSync(target)) {
-		copyFileSync(target, `${target}.bak-partyline`);
+	const existing = readIfExists(target);
+	const settings = existing === undefined ? {} : JSON.parse(existing);
+	if (existing !== undefined) {
+		atomicWrite(`${target}.bak-partyline`, existing);
 	}
 
 	settings.hooks ??= {};
@@ -55,7 +95,7 @@ for (const target of targets) {
 	}
 
 	mkdirSync(dirname(target), { recursive: true });
-	writeFileSync(target, `${JSON.stringify(settings, null, 2)}\n`);
+	atomicWrite(target, `${JSON.stringify(settings, null, 2)}\n`);
 	console.log(`${uninstall ? "Removed from" : "Installed in"} ${target}`);
 }
 
@@ -63,7 +103,7 @@ if (uninstall) {
 	rmSync(guard, { force: true });
 } else {
 	mkdirSync(stateDir, { recursive: true });
-	copyFileSync(join(here, "room-guard.mjs"), guard);
+	atomicWrite(guard, readFileSync(join(here, "room-guard.mjs")));
 	console.log(`Guard copied to ${guard}`);
 	installWeights();
 }
@@ -83,9 +123,9 @@ function parse(text) {
  */
 function shippedDefaults() {
 	const shipped = [];
-	const recorded = join(stateDir, "weights.default.json");
-	if (existsSync(recorded)) {
-		shipped.push(parse(readFileSync(recorded, "utf8")));
+	const recorded = readIfExists(join(stateDir, "weights.default.json"));
+	if (recorded !== undefined) {
+		shipped.push(parse(recorded.toString("utf8")));
 	}
 	const history = spawnSync("git", ["log", "--format=%H", "--", "weights.json"], { cwd: here, encoding: "utf8" });
 	for (const commit of history.status === 0 ? history.stdout.split("\n").filter(Boolean) : []) {
@@ -101,16 +141,17 @@ function shippedDefaults() {
 function installWeights() {
 	const weights = join(stateDir, "weights.json");
 	const defaults = readFileSync(join(here, "weights.json"), "utf8");
-	const current = existsSync(weights) ? parse(readFileSync(weights, "utf8")) : undefined;
+	const existing = readIfExists(weights);
+	const current = existing === undefined ? undefined : parse(existing.toString("utf8"));
 
-	if (!existsSync(weights)) {
-		writeFileSync(weights, defaults);
+	if (existing === undefined) {
+		atomicWrite(weights, defaults);
 		console.log(`Default weights copied to ${weights}; edit that file to change them.`);
 	} else if (JSON.stringify(current) === JSON.stringify(parse(defaults))) {
 		// Already the current defaults.
 	} else if (current && shippedDefaults().includes(JSON.stringify(current))) {
-		copyFileSync(weights, `${weights}.bak-partyline`);
-		writeFileSync(weights, defaults);
+		atomicWrite(`${weights}.bak-partyline`, existing);
+		atomicWrite(weights, defaults);
 		console.log(`Updated ${weights} to the new defaults (it had no edits of yours; backup next to it).`);
 	} else {
 		console.log(
@@ -118,5 +159,5 @@ function installWeights() {
 		);
 	}
 
-	writeFileSync(join(stateDir, "weights.default.json"), defaults);
+	atomicWrite(join(stateDir, "weights.default.json"), defaults);
 }

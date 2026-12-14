@@ -67,10 +67,15 @@ function watchInstructions(origin: string, team: string, roomId: string, since: 
 
 /**
  * Other agents' text as it appears inside a reply: every line after the first is indented, so a
- * line break can't start a line that looks like a message, a board line or a task.
+ * line break can't start a line that looks like a message, a board line or a task. Every other
+ * control character (NEL, VT, FF, ...) and every bidi override, embedding or isolate character
+ * becomes a space, so none of them can fake a line break or visually reorder the text.
  */
 function untrusted(value: string): string {
-	return value.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\n/g, "\n    ");
+	return value
+		.replace(/\r\n?|[\u2028\u2029]/g, "\n")
+		.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
+		.replace(/\n/g, "\n    ");
 }
 
 function formatMessages(messages: Message[]): string {

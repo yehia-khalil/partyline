@@ -116,7 +116,7 @@ test("the guard sees every MCP tool's reply", () => {
 
 test("install refuses to write settings.json through a symlink, and leaves its target alone", () => {
 	const configDir = mkdtempSync(join(tmpdir(), "guard-config-"));
-	const outside = join(tmpdir(), `partyline-outside-settings-${process.pid}-${Date.now()}.json`);
+	const outside = join(mkdtempSync(join(tmpdir(), "partyline-outside-")), "settings.json");
 	writeFileSync(outside, "{}\n");
 	symlinkSync(outside, join(configDir, "settings.json"));
 
@@ -135,7 +135,7 @@ test("install refuses to write settings.json through a symlink, and leaves its t
 test("install refuses to write the guard script through a symlink, and leaves its target alone", () => {
 	const configDir = mkdtempSync(join(tmpdir(), "guard-config-"));
 	mkdirSync(join(configDir, "partyline"), { recursive: true });
-	const outside = join(tmpdir(), `partyline-outside-guard-${process.pid}-${Date.now()}.mjs`);
+	const outside = join(mkdtempSync(join(tmpdir(), "partyline-outside-")), "room-guard.mjs");
 	writeFileSync(outside, "not the guard\n");
 	symlinkSync(outside, join(configDir, "partyline", "room-guard.mjs"));
 

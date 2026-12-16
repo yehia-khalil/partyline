@@ -3,7 +3,6 @@
  * streams, then to the host's own follow-up. Node makes one per call over its single database;
  * a Cloudflare room object makes one over its own.
  */
-import { BOARD_SENDER } from "./room-log.ts";
 import { describeRoom, parseRoomKey, type RoomDetail } from "./rooms.ts";
 import { formatCatchUp, formatClosed, formatPush } from "./streams.ts";
 import type { Message, NewTask, RoomCheck, RoomLog, StreamHolder, Task, TaskChange, TaskEvent } from "./room-log.ts";
@@ -67,9 +66,7 @@ export class LiveRoom {
 
 	/** Closes the room for posting and streaming, ends its open streams after a last frame, and says when it will expire. */
 	async close(actor?: string): Promise<{ expiresAt: string; alreadyClosed: boolean }> {
-		const line =
-			actor && !this.log.isClosed(this.key) ? this.log.post(this.key, BOARD_SENDER, `room closed by ${actor}`) : null;
-		const { alreadyClosed } = this.log.close(this.key);
+		const { alreadyClosed, line } = this.log.close(this.key, actor);
 		if (line) this.push(line);
 		this.streams.send(formatClosed(this.roomId));
 		this.streams.end("room closed");

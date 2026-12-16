@@ -235,14 +235,16 @@ export class RoomLog {
 	}
 
 	/** Closes a room for posting. Closing it again keeps the first close time. */
-	close(room: string): { closedAt: string; alreadyClosed: boolean } {
+	close(room: string, actor?: string): { closedAt: string; alreadyClosed: boolean; line: Message | null } {
 		this.assertExists(room);
 		const alreadyClosed = this.isClosed(room);
+		// A single final board entry belongs to closure, even when the posting quota is full.
+		const line = actor && !alreadyClosed ? this.appendMessage(room, BOARD_SENDER, `room closed by ${actor}`) : null;
 		this.sql.all("UPDATE rooms SET closed_at = COALESCE(closed_at, ?) WHERE room = ?", new Date().toISOString(), room);
 		this.sql.all("DELETE FROM room_stream_tickets WHERE room = ?", room);
 		const [{ closed_at }] = this.sql.all<{ closed_at: string }>("SELECT closed_at FROM rooms WHERE room = ?", room);
 
-		return { closedAt: closed_at, alreadyClosed };
+		return { closedAt: closed_at, alreadyClosed, line };
 	}
 
 	/** When the room expires: `days` after its latest activity (opened, closed or last message). */
@@ -370,7 +372,9 @@ export class RoomLog {
 		}
 
 		this.assertRate(room);
-
+		return this.appendMessage(room, sender, text);
+	}
+	private appendMessage(room: string, sender: string, text: string): Message {
 		const [message] = this.sql.all<Message>(
 			`INSERT INTO room_messages (room, seq, at, sender, text)
 			VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM room_messages WHERE room = ?), ?, ?, ?)

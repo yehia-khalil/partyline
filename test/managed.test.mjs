@@ -33,9 +33,9 @@ for (const worker of [false, true]) {
 				await stop();
 				rmSync(dir, { force: true, recursive: true });
 			});
-			async function start(config) {
+			async function start(config, admin = host) {
 				const file = join(dir, ".env");
-				writeFileSync(file, "ADMIN_TOKEN=" + host + "\nTEAMS='" + config + "'\n");
+				writeFileSync(file, "ADMIN_TOKEN=" + admin + "\nTEAMS='" + config + "'\n");
 				child = worker
 					? spawn(
 							"node_modules/.bin/wrangler",
@@ -43,7 +43,7 @@ for (const worker of [false, true]) {
 							{ stdio: ["ignore", "ignore", "inherit"] },
 						)
 					: spawn(process.execPath, ["--experimental-sqlite", "--experimental-strip-types", "src/node/server.ts"], {
-							env: { ...process.env, DATA_DIR: dir, PORT: String(port), TEAMS: config, ADMIN_TOKEN: host },
+							env: { ...process.env, DATA_DIR: dir, PORT: String(port), TEAMS: config, ADMIN_TOKEN: admin },
 							stdio: ["ignore", "ignore", "inherit"],
 						});
 				for (let i = 0; i < 250; i++) {
@@ -92,7 +92,20 @@ for (const worker of [false, true]) {
 				assert.ok(response.result && !response.result.isError, name);
 				return response.result.content[0].text;
 			}
+			await start(teams, "");
+			const prior = (await call(legacy, "create_room", {})).match(/[0-9a-f]{32}/)[0];
+			await call(legacy, "post_message", { room: prior, text: "before migration" });
+			await call(legacy, "add_task", { room: prior, title: "Original board" });
+			await stop();
 			await start(teams);
+			assert.match(await call(legacy, "read_messages", { room: prior, guard }), /before migration/);
+			const history = await fetch(base + "/api/t/core/rooms/" + prior + "/tasks/1", {
+				headers: { Authorization: "Bearer " + oldViewer },
+			});
+			assert.equal(history.status, 200);
+			const existing = await history.json();
+			assert.equal(existing.task.title, "Original board");
+			assert.equal(existing.events[0].actor, "original");
 			const room = (await call(legacy, "create_room", {})).match(/[0-9a-f]{32}/)[0];
 			const admin = (await team(host, "setup", { name: "alice" })).token;
 			const invite = (await team(admin, "invite", { scope: "own" })).token;

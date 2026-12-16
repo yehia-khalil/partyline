@@ -1,12 +1,13 @@
 // Keeps a view fresh: loads it now, then about every 10 s while the tab is visible, and again
 // when the tab comes back. A refused token signs the page out; anything else shows as a status line.
+import { serialRefresh } from "./refresh.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, isRefused } from "./api.ts";
 
 export const POLL_MS = 10_000;
 
 export interface Polling {
-	refresh: () => void;
+	refresh: () => Promise<void>;
 	/** Empty when the last refresh worked, otherwise what to tell the reader. */
 	status: string;
 	/** True until the first refresh has answered. */
@@ -19,22 +20,16 @@ export function usePolling(refresh: () => Promise<void>, onRefused: () => void, 
 	const [status, setStatus] = useState("Loading…");
 	const [loading, setLoading] = useState(true);
 	const [visible, setVisible] = useState(document.visibilityState === "visible");
-	const trigger = useRef(() => {});
+	const trigger = useRef<() => Promise<void>>(async () => {});
 	const latest = useRef(refresh);
 	latest.current = refresh;
 	const refused = useRef(onRefused);
 	refused.current = onRefused;
 
 	useEffect(() => {
-		let busy = false;
-		let queued = false;
 		let live = true;
-		async function tick() {
-			if (busy || !live) {
-				queued = true;
-				return;
-			}
-			busy = true;
+		const tick = serialRefresh(async () => {
+			if (!live) return;
 			try {
 				await latest.current();
 				if (live) {
@@ -52,15 +47,9 @@ export function usePolling(refresh: () => Promise<void>, onRefused: () => void, 
 					setStatus(error instanceof ApiError && error.status === 404 ? notFound : `Couldn't update: ${message}`);
 					setLoading(false);
 				}
-			} finally {
-				busy = false;
-				if (queued && live) {
-					queued = false;
-					void tick();
-				}
 			}
-		}
-		trigger.current = () => void tick();
+		});
+		trigger.current = tick;
 		const visible = () => {
 			const shown = document.visibilityState === "visible";
 			setVisible(shown);

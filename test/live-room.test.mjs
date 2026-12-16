@@ -199,3 +199,16 @@ test("a stream that is behind gets a catch-up frame first; one that is up to dat
 	assert.equal(room.catchUp(2), null);
 	assert.equal(room.catchUp(null), null);
 });
+
+test("a full message quota still permits exactly one named closure", async () => {
+	const { room } = freshRoom();
+	await room.open();
+	for (let i = 0; i < 30; i++) await room.post("bob-agent", "progress");
+	await assert.rejects(room.post("bob-agent", "more"));
+	assert.equal((await room.close("alice")).alreadyClosed, false);
+	assert.equal((await room.close("bob")).alreadyClosed, true);
+	assert.deepEqual(
+		room.read(30, 10).map((m) => [m.sender, m.text]),
+		[["[board]", "room closed by alice"]],
+	);
+});

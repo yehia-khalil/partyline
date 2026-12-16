@@ -235,7 +235,7 @@ export function RoomView({ viewer, roomId, onRefused }: { viewer: Viewer; roomId
 		setFailure("");
 		try {
 			await api(viewer, base + "/actions", { action, task, reason });
-			refresh();
+			await refresh();
 		} catch (e) {
 			setFailure(e instanceof Error ? e.message : "Unable to save action.");
 		} finally {
@@ -295,7 +295,7 @@ export function RoomView({ viewer, roomId, onRefused }: { viewer: Viewer; roomId
 				</p>
 			)}
 			{room?.review === "team" && !room.closed && (
-				<button class="button button-ghost" disabled={busy} onClick={() => act("close")}>
+				<button class="button button-ghost" disabled={busy || !!status} onClick={() => act("close")}>
 					Close room
 				</button>
 			)}
@@ -306,7 +306,10 @@ export function RoomView({ viewer, roomId, onRefused }: { viewer: Viewer; roomId
 					<h2 id="board-title">Board</h2>
 					<Squiggle waves={2} tone="yellow" />
 				</div>
-				<Board tasks={tasks} controls={{ review: room?.closed ? undefined : room?.review, busy, act }} />
+				<Board
+					tasks={tasks}
+					controls={{ review: room?.closed ? undefined : room?.review, busy: busy || !!status, act }}
+				/>
 			</section>
 
 			<div class="room-columns">

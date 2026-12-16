@@ -11,7 +11,8 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      TEAMS: ${TEAMS:?Set TEAMS in .env}
+      TEAMS: ${TEAMS:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
       ROOM_EXPIRY_DAYS: ${ROOM_EXPIRY_DAYS:-}
     ports:

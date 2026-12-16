@@ -99,3 +99,15 @@ export async function api<T>(viewer: Viewer, path: string): Promise<T> {
 }
 
 export const roomsPath = (viewer: Viewer) => `/api/t/${viewer.team}/rooms`;
+
+export async function manage<T>(token: string, body: Record<string, unknown>): Promise<T> {
+	const response = await fetch("/api/team", {
+		method: "POST",
+		credentials: "omit",
+		headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	const result = await response.json();
+	if (!response.ok) throw new ApiError(response.status, result.error);
+	return result as T;
+}

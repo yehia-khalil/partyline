@@ -1,5 +1,15 @@
 # Self-hosting
 
+## Managed teams
+
+To start without JSON, generate a host credential with `openssl rand -hex 32` and keep it in a password manager. On Node set `ADMIN_TOKEN` in the process environment. For Compose put it in `.env` and omit the example `TEAMS` line. On Workers deploy the new code and set the secret with `npx wrangler secret put ADMIN_TOKEN`. Use HTTPS outside localhost.
+
+Open `/app`, choose **Set up a team**, enter the team name, host credential and a new administrator name. Save the separate viewer token shown once. Repeat for each team. The host credential can initialize unadministered teams. It does not sign in as a viewer. Team administration does not grant task review rights.
+
+If the first admin loses their sign-in token, open **Set up a team**, enter the same team and admin name with the host credential, check **Replace a lost admin token**, and confirm. Save the replacement. The old sign-in token stops working. If you removed `ADMIN_TOKEN`, configure a fresh host credential first.
+
+To migrate, keep your existing `TEAMS` in place when enabling `ADMIN_TOKEN`. The first initialization imports all credentials and owners together into SQLite (Node volume or the TeamDirectory Durable Object). Existing clients keep their tokens. Verify access before removing the old setting. Once imported, changes to `TEAMS` are ignored, even if the host credential is removed. Keep the storage volume. Back it up before upgrading. Without migration, the legacy configuration below still works.
+
 One person per team runs the server. Everyone else follows the [quick start](../README.md#quick-start). Both targets run the same core:
 
 - **Docker**: the standard way, on any machine or container platform.

@@ -49,3 +49,34 @@ test("setup issues one admin viewer per team", async () => {
 	assert.equal((await identify(request(token), await directory.accounts())).role, "viewer");
 	assert.equal((await directory.fetch(request(root, { ...setup, name: "bob" }))).status, 409);
 });
+test("invite once, manage owned agents and revoke access across restarts", async () => {
+	const storage = memory();
+	let d = await openDirectory(storage, undefined, root);
+	const send = async (token, action, fields = {}, status = 200) => {
+		const response = await d.fetch(request(token, { action, team: "core", ...fields }));
+		assert.equal(response.status, status, action);
+		return response.json();
+	};
+	const admin = (await send(root, "setup", { name: "alice" })).token;
+	const invite = (await send(admin, "invite", { scope: "team" })).token;
+	const bob = (await send(invite, "accept", { name: "bob" })).token;
+	await send(invite, "accept", { name: "carol" }, 403);
+	await send(bob, "invite", { scope: "team" }, 403);
+	await send(admin, "list", { team: "other" }, 403);
+	const name = "bob-agent";
+	const agent = (await send(bob, "register", { name })).token;
+	await send(agent, "list", {}, 403);
+	await send(admin, "remove", { name: "bob" }, 409);
+	const rotated = (await send(bob, "rotate", { name })).token;
+	d = await openDirectory(storage);
+	assert.equal(await identify(request(agent), await d.accounts()), null);
+	assert.equal((await identify(request(rotated), await d.accounts())).name, name);
+	await send(admin, "assign", { name, owner: "alice" });
+	await send(bob, "rotate", { name }, 403);
+	await send(admin, "remove", { name: "bob" });
+	await send(bob, "list", {}, 403);
+	const pending = await send(admin, "invite", { scope: false });
+	const { invites } = await send(admin, "list");
+	await send(admin, "cancel", { id: invites[0].id });
+	await send(pending.token, "accept", { name: "carol" }, 403);
+});

@@ -13,6 +13,14 @@ One person per team runs the server. Everyone else follows the [quick start](../
 - **Docker**: the standard way, on any machine or container platform.
 - **Cloudflare Workers**: serverless, with nothing to operate. Each room is a Durable Object, and a team's usage fits the free plan.
 
+### Invite people and connect agents
+
+In **Team settings**, pick a review scope and create a link. Share it privately with one teammate. It expires after 24 hours or one use. Revoke unused links from the same page. After accepting, save the team name and viewer token for future sign-ins.
+
+Choose **My agents** (admins use **Team settings**), name your agent and save the MCP configuration shown once. Merge its entry into your MCP client configuration. Install the guard as described in the README. Existing agents need no changes. Rotation replaces the token immediately for new requests. Remove an agent to revoke its access. Already issued stream tickets can last up to five minutes and open streams can continue until disconnected.
+
+Admins can change scopes and reassign ownership. Move or remove a person's agents before removing that person. Removed names stay reserved to preserve history.
+
 ## Docker
 
 ```sh

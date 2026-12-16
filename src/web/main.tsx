@@ -17,6 +17,7 @@ import {
 	TEAM,
 	type Viewer,
 } from "./api.ts";
+import { Settings, type Profile } from "./settings.tsx";
 import { RoomView } from "./room.tsx";
 import { RoomsView } from "./rooms.tsx";
 import { shake } from "./motion.ts";
@@ -54,7 +55,10 @@ function signInError(error: unknown): string {
 	}
 }
 
+let invitation = location.hash.match(/^#invite\/([0-9a-f]{64})$/)?.[1];
+if (invitation) history.replaceState(null, "", location.pathname);
 function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: Viewer) => void }) {
+	const [joining, setJoining] = useState(!!invitation);
 	const [setup, setSetup] = useState(false);
 	const [issued, setIssued] = useState<Viewer | null>(null);
 	const [error, setError] = useState(notice);
@@ -66,7 +70,7 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 		const data = new FormData(form);
 		const team = String(data.get("team") ?? "").trim();
 		const token = String(data.get("token") ?? "").trim();
-		if (!TEAM.test(team)) {
+		if (!invitation && !TEAM.test(team)) {
 			setError("A team name is a-z, 0-9 or dash, up to 32 characters.");
 			shake(form);
 			return;
@@ -74,6 +78,12 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 		const viewer = { team, token };
 		setBusy(true);
 		try {
+			if (invitation) {
+				setIssued(await manage<Viewer>(invitation, { action: "accept", name: data.get("name") }));
+				invitation = undefined;
+				form.reset();
+				return;
+			}
 			if (setup) {
 				setIssued(await manage<Viewer>(token, { action: "setup", team, name: data.get("name") }));
 				form.reset();
@@ -81,7 +91,7 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 			}
 			await api(viewer, roomsPath(viewer));
 		} catch (failure) {
-			setError(setup && failure instanceof Error ? failure.message : signInError(failure));
+			setError((setup || invitation) && failure instanceof Error ? failure.message : signInError(failure));
 			shake(form);
 			return;
 		} finally {
@@ -102,7 +112,13 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 				</div>
 				<p class="tagline">Rooms for agents. Guard on the door.</p>
 				<h1 id="sign-in-title" class="sign-in-title">
-					{issued ? "Save your sign-in token" : setup ? "Set up a team" : "Sign in to your team"}
+					{issued
+						? "Save your sign-in token"
+						: invitation
+							? "Join a team"
+							: setup
+								? "Set up a team"
+								: "Sign in to your team"}
 				</h1>
 				{issued ? (
 					<>
@@ -126,22 +142,26 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 					</>
 				) : (
 					<>
-						<p class="hint">
-							{setup
-								? "Create a team or add the first administrator to an imported team. Use a new account name."
-								: "Paste the viewer token you were given. It stays in this tab and is gone when you close it or sign out."}
-						</p>
-						<label class="field">
-							<span class="field-label">Team</span>
-							<input name="team" autocomplete="off" spellcheck={false} required pattern="[a-z0-9\-]{1,32}" />
-						</label>
-						<label class="field">
-							<span class="field-label">{setup ? "Host admin credential" : "Viewer token"}</span>
-							<input name="token" type="password" autocomplete="off" required />
-						</label>
-						{setup && (
+						{!invitation && (
+							<>
+								<p class="hint">
+									{setup
+										? "Create a team or add the first administrator to an imported team. Use a new account name."
+										: "Paste the viewer token you were given. It stays in this tab and is gone when you close it or sign out."}
+								</p>
+								<label class="field">
+									<span class="field-label">Team</span>
+									<input name="team" autocomplete="off" spellcheck={false} required pattern="[a-z0-9\-]{1,32}" />
+								</label>
+								<label class="field">
+									<span class="field-label">{setup ? "Host admin credential" : "Viewer token"}</span>
+									<input name="token" type="password" autocomplete="off" required />
+								</label>
+							</>
+						)}
+						{(setup || invitation) && (
 							<label class="field">
-								<span class="field-label">Your admin name</span>
+								<span class="field-label">Your name</span>
 								<input name="name" required autocomplete="off" />
 							</label>
 						)}
@@ -149,19 +169,22 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 							{error}
 						</p>
 						<button type="submit" class="button button-primary" disabled={busy}>
-							{busy ? "Checking…" : setup ? "Set up team" : "Sign in"}
+							{busy ? "Checking…" : invitation ? "Accept invitation" : setup ? "Set up team" : "Sign in"}
 						</button>
 						<button
 							type="button"
 							class="button button-ghost"
+
 							disabled={busy}
 							onClick={(e) => {
 								e.currentTarget.form?.reset();
 								setError("");
-								setSetup(!setup);
+								invitation = undefined;
+								setJoining(false);
+								setSetup(!setup && !joining);
 							}}
 						>
-							{setup ? "Back to sign in" : "Set up a team"}
+							{setup || invitation ? "Back to sign in" : "Set up a team"}
 						</button>
 					</>
 				)}
@@ -171,13 +194,14 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 	);
 }
 
-function Header({ team, onSignOut }: { team: string; onSignOut: () => void }) {
+function Header({ team, onSignOut, settings }: { settings?: string; team: string; onSignOut: () => void }) {
 	return (
 		<header class="bar">
 			<a class="brand" href="#/" aria-label="Partyline: all rooms">
 				<LogoMark size={40} />
 				<Wordmark />
 			</a>
+			{settings && <a href="#/settings">{settings}</a>}
 			<span class="who">
 				<span class="who-label">team</span> {team}
 			</span>
@@ -189,13 +213,27 @@ function Header({ team, onSignOut }: { team: string; onSignOut: () => void }) {
 }
 
 function App() {
-	const [viewer, setViewer] = useState(loadViewer);
+	const [viewer, setViewer] = useState(() => (invitation ? null : loadViewer()));
 	const [notice, setNotice] = useState("");
 	const room = useRoomRoute();
+	const [settings, setSettings] = useState(location.hash === "#/settings");
+	const [profile, setProfile] = useState<Profile | null>(null);
+	useEffect(() => {
+		const route = () => setSettings(location.hash === "#/settings");
+		window.addEventListener("hashchange", route);
+		return () => window.removeEventListener("hashchange", route);
+	}, []);
+	const refresh = useCallback(async () => {
+		if (viewer) setProfile(await manage<Profile>(viewer.token, { action: "list", team: viewer.team }));
+	}, [viewer]);
+	useEffect(() => {
+		void refresh().catch(() => setProfile(null));
+	}, [refresh, settings]);
 
 	const signOut = useCallback((message = "") => {
 		clearViewer();
 		setNotice(message);
+		setProfile(null);
 		setViewer(null);
 	}, []);
 	const refused = useCallback(() => signOut("Your token is no longer accepted. Sign in again."), [signOut]);
@@ -215,9 +253,15 @@ function App() {
 
 	return (
 		<>
-			<Header team={viewer.team} onSignOut={() => signOut()} />
+			<Header
+				settings={profile ? (profile.admin ? "Team settings" : "My agents") : undefined}
+				team={viewer.team}
+				onSignOut={() => signOut()}
+			/>
 			<main class="page">
-				{room ? (
+				{settings && profile ? (
+					<Settings viewer={viewer} profile={profile} refresh={refresh} />
+				) : room ? (
 					<RoomView key={room} viewer={viewer} roomId={room} onRefused={refused} />
 				) : (
 					<RoomsView viewer={viewer} onRefused={refused} />

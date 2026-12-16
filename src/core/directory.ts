@@ -39,7 +39,7 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 		},
 		async fetch(request) {
 			if (request.method !== "POST") return apiError(405, "Use POST.", { Allow: "POST" });
-			const bearer = /^Bearer (\S+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
+			const bearer = /^Bearer\s+(\S.*)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
 			if (!bearer) return apiError(401, "Sign in first.");
 			const key = await digest(bearer);
 			const input = await request.json().catch(() => null);
@@ -50,11 +50,18 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 			const state = store.read()!;
 			const { accounts } = state;
 			const validName = typeof name === "string" && MEMBER_NAME.test(name);
-			if (action === "setup") {
+			if (action === "setup" || action === "recover") {
 				if (key !== root || accounts.some((c) => c.token === key))
 					return apiError(403, "Use the host admin credential.");
 				if (typeof team !== "string" || !/^[a-z0-9-]{1,32}$/.test(team) || !validName)
 					return apiError(400, "Invalid team or admin name.");
+				if (action === "recover") {
+					const current = accounts.find((c) => c.team === team && c.name === name && c.admin && c.role === "viewer");
+					if (!current) return apiError(404, "No matching administrator for this team.");
+					current.token = hash;
+					store.write(state);
+					return json({ token, team });
+				}
 				if (accounts.some((c) => c.team === team && (c.admin || c.name === name)))
 					return apiError(409, "Team already administered or name in use.");
 				accounts.push({ team, name, role: "viewer", owner: null, admin: true, token: hash, hashed: true });

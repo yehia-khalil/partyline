@@ -75,7 +75,13 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 		setBusy(true);
 		try {
 			if (setup) {
-				setIssued(await manage<Viewer>(token, { action: "setup", team, name: data.get("name") }));
+				const recover = data.has("recover");
+				if (
+					recover &&
+					!confirm("Replace the sign-in token for this team administrator? The previous token will stop working.")
+				)
+					return;
+				setIssued(await manage<Viewer>(token, { action: recover ? "recover" : "setup", team, name: data.get("name") }));
 				form.reset();
 				return;
 			}
@@ -143,6 +149,11 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 							<label class="field">
 								<span class="field-label">Your admin name</span>
 								<input name="name" required autocomplete="off" />
+							</label>
+						)}
+						{setup && (
+							<label>
+								<input type="checkbox" name="recover" /> Replace a lost admin token for this team and name
 							</label>
 						)}
 						<p class="error" role="alert">

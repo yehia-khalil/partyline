@@ -49,3 +49,18 @@ test("setup issues one admin viewer per team", async () => {
 	assert.equal((await identify(request(token), await directory.accounts())).role, "viewer");
 	assert.equal((await directory.fetch(request(root, { ...setup, name: "bob" }))).status, 409);
 });
+test("host can recover the same administrator after restart without creating another account", async () => {
+	const store = memory();
+	const initial = await openDirectory(store, undefined, root);
+	const person = { team: "core", name: "alice" };
+	const { token } = await (await initial.fetch(request(root, { ...person, action: "setup" }))).json();
+	const directory = await openDirectory(store, undefined, root);
+	const recover = { ...person, action: "recover" };
+	assert.equal((await directory.fetch(request(token, recover))).status, 403);
+	assert.equal((await directory.fetch(request(root, { ...recover, name: "other" }))).status, 404);
+	const replacement = await (await directory.fetch(request(root, recover))).json();
+	const accounts = await (await openDirectory(store)).accounts();
+	assert.equal(accounts.length, 1);
+	assert.equal(await identify(request(token), accounts), null);
+	assert.deepEqual(await identify(request(replacement.token), accounts), { ...person, role: "viewer" });
+});

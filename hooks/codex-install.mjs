@@ -26,6 +26,14 @@ export function connect(args) {
 	if (args.length && (args.length !== 2 || !/^[a-z0-9-]{1,32}$/.test(team)))
 		throw Error("Usage: node hooks/install.mjs --codex TEAM URL");
 	const servers = JSON.parse(codex("list", "--json"));
+	// Two registrations can produce the same hook name. Never grant both the room exception.
+	const registered = servers.filter((s) => s.enabled && matches(s)).map((s) => s.name);
+	if (team) registered.push("partyline-" + team);
+	for (const name of registered) {
+		const alias = name.replaceAll("-", "_");
+		if (servers.some((s) => s.enabled && s.name !== name && s.name.replaceAll("-", "_") === alias))
+			throw Error("Ambiguous Codex hook name: " + alias);
+	}
 	if (team) {
 		const url = new URL(endpoint);
 		const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);

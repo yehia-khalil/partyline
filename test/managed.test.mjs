@@ -108,14 +108,14 @@ for (const worker of [false, true]) {
 				["list_tasks", /Original board/],
 			]) {
 				const pre = codex.hook("PreToolUse", {
-					tool_name: "mcp__partyline-core__" + tool,
+					tool_name: "mcp__partyline_core__" + tool,
 					tool_input: { room: prior },
 				});
 				const { updatedInput } = pre.hookSpecificOutput;
 				const text = await call(legacy, tool, updatedInput);
 				assert.match(text, expected);
 				codex.hook("PostToolUse", {
-					tool_name: "mcp__partyline-core__" + tool,
+					tool_name: "mcp__partyline_core__" + tool,
 					tool_input: updatedInput,
 					tool_response: { content: [{ type: "text", text }] },
 				});

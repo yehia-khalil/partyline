@@ -63,7 +63,8 @@ const NOT_THE_OPERATOR = [
 	/<system-reminder/i,
 ];
 const codex = process.argv[2] === "--codex";
-const codexServers = codex ? process.argv.slice(3) : [];
+// Codex exposes partyline-api-team as mcp__partyline_api_team__<tool> in hook events.
+const codexServers = codex ? process.argv.slice(3).map((name) => name.replaceAll("-", "_")) : [];
 const configDir = codex
 	? dirname(dirname(fileURLToPath(import.meta.url)))
 	: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");

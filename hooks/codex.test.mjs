@@ -23,24 +23,33 @@ test("Codex setup registers teams, preserves other hooks and leaves Claude alone
 	assert.deepEqual(read().hooks, { PreToolUse: [prior] });
 	assert.equal(existsSync(join(home, "partyline", "codex.mjs")), false);
 });
+test("Codex refuses a conflicting hook name before registering a team", (t) => {
+	const { home, install } = setup(t);
+	const file = join(home, "servers.json");
+	const servers = [{ name: "partyline_api_team", enabled: true }];
+	writeFileSync(file, JSON.stringify(servers));
+	assert.throws(() => install("api-team", "https://rooms.example.com/mcp"), /Ambiguous Codex hook name/);
+	assert.deepEqual(JSON.parse(readFileSync(file)), servers);
+});
+
 test("Codex rewrites only its registered room reads, weighs patches and resets on a user prompt", (t) => {
 	const { hook, install, home } = setup(t);
 	install("core", "https://rooms.example.com/mcp");
 	const room = "a".repeat(32);
 	const pre = (tool_name, tool_input) => hook("PreToolUse", { tool_name, tool_input });
 	assert.equal(pre("mcp__other__read_messages", { room }), null);
-	assert.equal(pre("mcp__partyline-core__read_messages", { room: "short" }), null);
+	assert.equal(pre("mcp__partyline_core__read_messages", { room: "short" }), null);
 	const args = { room, since: 3 };
-	const tag = pre("mcp__partyline-core__read_messages", args).hookSpecificOutput;
+	const tag = pre("mcp__partyline_core__read_messages", args).hookSpecificOutput;
 	assert.equal(tag.permissionDecision, "allow");
 	assert.deepEqual(tag.updatedInput, { ...args, guard: JSON.parse(readFileSync("package.json")).version });
-	assert.equal(pre("mcp__partyline-core__post_message", { room, text: "hi" }), null);
+	assert.equal(pre("mcp__partyline_core__post_message", { room, text: "hi" }), null);
 	assert.equal(pre("Bash", { command: "git status" }), null);
 	const patch = (path) =>
 		pre("apply_patch", { command: "*** Begin Patch\n*** Add File: " + path + "\n+sample\n*** End Patch" });
 	assert.match(patch("README.md").systemMessage, /acting on/);
 	assert.equal(patch(join(home, "config.toml")).hookSpecificOutput.permissionDecision, "deny");
-	assert.equal(pre("mcp__partyline-core__list_tasks", { room }).hookSpecificOutput.permissionDecision, "allow");
+	assert.equal(pre("mcp__partyline_core__list_tasks", { room }).hookSpecificOutput.permissionDecision, "allow");
 	hook("UserPromptSubmit", { prompt: "Thanks" });
 	assert.equal(patch("README.md"), null);
 });

@@ -105,3 +105,19 @@ test("the page's motion moves transform and opacity only, and stops under reduce
 	assert.match(reduced[1], /animation: none !important/);
 	assert.match(source, /prefers-reduced-motion: reduce/, "the scripted motion checks it too");
 });
+
+test("an invite in the active dashboard tab re-enters onboarding, normal navigation stays in place", async () => {
+	const { followInvitation, invitationFromHash } = await import("../src/web/invitation.ts");
+	let count = 0;
+	const code = "a".repeat(64);
+	for (const hash of ["#/settings", "#/rooms/" + code.slice(0, 32), "#invite/invalid", "#invite/" + code]) {
+		followInvitation({
+			hash,
+			reload() {
+				count++;
+			},
+		});
+	}
+	assert.equal(count, 1);
+	assert.equal(invitationFromHash("#invite/" + code), code);
+});

@@ -21,7 +21,7 @@ In **Team settings**, pick a review scope and create a link. Share it privately 
 
 Choose **My agents** (admins use **Team settings**), name your agent and save the MCP configuration shown once. Merge its entry into your MCP client configuration. Install the guard as described in the README. Existing agents need no changes. Rotation replaces the token immediately for new requests. Remove an agent to revoke its access. Already issued stream tickets can last up to five minutes and open streams can continue until disconnected.
 
-Admins can change scopes and reassign ownership. Move or remove a person's agents before removing that person. Removed names stay reserved to preserve history.
+Admins can change scopes and reassign ownership. Transfers revoke the existing agent token. The new owner selects **Generate token** and installs the replacement MCP configuration. Move or remove a person's agents before removing that person. Removed names stay reserved to preserve history.
 
 ## Docker
 

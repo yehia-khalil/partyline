@@ -119,6 +119,7 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 								role: c.role,
 								scope: c.actionScope ?? false,
 								admin: !!c.admin,
+								needsToken: !!c.needsToken,
 							})),
 						invites: actor.admin
 							? invites.filter((i) => i.team === team).map(({ id, scope, expires }) => ({ id, scope, expires }))
@@ -141,6 +142,7 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 				case "rotate":
 					if (target?.role !== "member" || (!actor.admin && target.owner !== actor.name)) return denied();
 					target.token = hash;
+					delete target.needsToken;
 					return save({ token });
 				case "scope":
 					if (!actor.admin || target?.role !== "viewer" || !validScope) return denied();
@@ -154,7 +156,13 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 						!group.some((c) => c.name === owner && c.role === "viewer")
 					)
 						return denied();
-					target.owner = owner;
+					if (target.owner !== owner) {
+						// Discard the old credential. Only a subsequent explicit rotation
+						// discloses a new configuration to the person requesting it.
+						target.token = hash;
+						target.needsToken = true;
+						target.owner = owner;
+					}
 					return save();
 				case "remove":
 					if (!target || target.admin || (!actor.admin && !(target.role === "member" && target.owner === actor.name)))

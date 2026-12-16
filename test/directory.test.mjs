@@ -75,6 +75,12 @@ test("invite once, manage owned agents and revoke access across restarts", async
 	await send(bob, "rotate", { name }, 403);
 	await send(admin, "remove", { name: "bob" });
 	await send(bob, "list", {}, 403);
+	d = await openDirectory(storage);
+	assert.equal(await identify(request(rotated), await d.accounts()), null);
+	assert.ok((await send(admin, "list")).people.find((p) => p.name === name).needsToken);
+	const replacement = await send(admin, "rotate", { name });
+	assert.equal((await identify(request(replacement.token), await d.accounts())).name, name);
+	assert.equal((await send(admin, "list")).people.find((p) => p.name === name).needsToken, false);
 	const pending = await send(admin, "invite", { scope: false });
 	const { invites } = await send(admin, "list");
 	await send(admin, "cancel", { id: invites[0].id });

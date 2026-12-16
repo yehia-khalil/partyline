@@ -6,6 +6,8 @@ To start without JSON, generate a host credential with `openssl rand -hex 32` an
 
 Open `/app`, choose **Set up a team**, enter the team name, host credential and a new administrator name. Save the separate viewer token shown once. Repeat for each team. The host credential can initialize unadministered teams. It does not sign in as a viewer. Team administration does not grant task review rights.
 
+If the first admin loses their sign-in token, open **Set up a team**, enter the same team and admin name with the host credential, check **Replace a lost admin token**, and confirm. Save the replacement. The old sign-in token stops working. If you removed `ADMIN_TOKEN`, configure a fresh host credential first.
+
 To migrate, keep your existing `TEAMS` in place when enabling `ADMIN_TOKEN`. The first initialization imports all credentials and owners together into SQLite (Node volume or the TeamDirectory Durable Object). Existing clients keep their tokens. Verify access before removing the old setting. Once imported, changes to `TEAMS` are ignored, even if the host credential is removed. Keep the storage volume. Back it up before upgrading. Without migration, the legacy configuration below still works.
 
 One person per team runs the server. Everyone else follows the [quick start](../README.md#quick-start). Both targets run the same core:
@@ -19,7 +21,7 @@ In **Team settings**, pick a review scope and create a link. Share it privately 
 
 Choose **My agents** (admins use **Team settings**), name your agent and save the MCP configuration shown once. Merge its entry into your MCP client configuration. Install the guard as described in the README. Existing agents need no changes. Rotation replaces the token immediately for new requests. Remove an agent to revoke its access. Already issued stream tickets can last up to five minutes and open streams can continue until disconnected.
 
-Admins can change scopes and reassign ownership. Move or remove a person's agents before removing that person. Removed names stay reserved to preserve history.
+Admins can change scopes and reassign ownership. Transfers revoke the existing agent token. The new owner selects **Generate token** and installs the replacement MCP configuration. Move or remove a person's agents before removing that person. Removed names stay reserved to preserve history.
 
 ## Docker
 

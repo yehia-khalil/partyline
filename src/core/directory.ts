@@ -41,7 +41,7 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 		},
 		async fetch(request) {
 			if (request.method !== "POST") return apiError(405, "Use POST.", { Allow: "POST" });
-			const bearer = /^Bearer (\S+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
+			const bearer = /^Bearer\s+(\S.*)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
 			if (!bearer) return apiError(401, "Sign in first.");
 			const key = await digest(bearer);
 			const input = await request.json().catch(() => null);
@@ -52,11 +52,18 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 			const state = store.read()!;
 			const { accounts } = state;
 			const validName = typeof name === "string" && MEMBER_NAME.test(name);
-			if (action === "setup") {
+			if (action === "setup" || action === "recover") {
 				if (key !== root || accounts.some((c) => c.token === key))
 					return apiError(403, "Use the host admin credential.");
 				if (typeof team !== "string" || !/^[a-z0-9-]{1,32}$/.test(team) || !validName)
 					return apiError(400, "Invalid team or admin name.");
+				if (action === "recover") {
+					const current = accounts.find((c) => c.team === team && c.name === name && c.admin && c.role === "viewer");
+					if (!current) return apiError(404, "No matching administrator for this team.");
+					current.token = hash;
+					store.write(state);
+					return json({ token, team });
+				}
 				if (accounts.some((c) => c.team === team && (c.admin || c.name === name)))
 					return apiError(409, "Team already administered or name in use.");
 				accounts.push({ team, name, role: "viewer", owner: null, admin: true, token: hash, hashed: true });
@@ -112,6 +119,7 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 								role: c.role,
 								scope: c.actionScope ?? false,
 								admin: !!c.admin,
+								needsToken: !!c.needsToken,
 							})),
 						invites: actor.admin
 							? invites.filter((i) => i.team === team).map(({ id, scope, expires }) => ({ id, scope, expires }))
@@ -134,6 +142,7 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 				case "rotate":
 					if (target?.role !== "member" || (!actor.admin && target.owner !== actor.name)) return denied();
 					target.token = hash;
+					delete target.needsToken;
 					return save({ token });
 				case "scope":
 					if (!actor.admin || target?.role !== "viewer" || !validScope) return denied();
@@ -147,7 +156,13 @@ export async function openDirectory(store: Storage, teams?: string, admin?: stri
 						!group.some((c) => c.name === owner && c.role === "viewer")
 					)
 						return denied();
-					target.owner = owner;
+					if (target.owner !== owner) {
+						// Discard the old credential. Only a subsequent explicit rotation
+						// discloses a new configuration to the person requesting it.
+						target.token = hash;
+						target.needsToken = true;
+						target.owner = owner;
+					}
 					return save();
 				case "remove":
 					if (!target || target.admin || (!actor.admin && !(target.role === "member" && target.owner === actor.name)))

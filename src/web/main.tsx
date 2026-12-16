@@ -17,6 +17,7 @@ import {
 	TEAM,
 	type Viewer,
 } from "./api.ts";
+import { followInvitation, invitationFromHash } from "./invitation.ts";
 import { Settings, type Profile } from "./settings.tsx";
 import { RoomView } from "./room.tsx";
 import { RoomsView } from "./rooms.tsx";
@@ -55,7 +56,7 @@ function signInError(error: unknown): string {
 	}
 }
 
-let invitation = location.hash.match(/^#invite\/([0-9a-f]{64})$/)?.[1];
+let invitation = invitationFromHash(location.hash);
 if (invitation) history.replaceState(null, "", location.pathname);
 function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: Viewer) => void }) {
 	const [joining, setJoining] = useState(!!invitation);
@@ -85,7 +86,13 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 				return;
 			}
 			if (setup) {
-				setIssued(await manage<Viewer>(token, { action: "setup", team, name: data.get("name") }));
+				const recover = data.has("recover");
+				if (
+					recover &&
+					!confirm("Replace the sign-in token for this team administrator? The previous token will stop working.")
+				)
+					return;
+				setIssued(await manage<Viewer>(token, { action: recover ? "recover" : "setup", team, name: data.get("name") }));
 				form.reset();
 				return;
 			}
@@ -165,6 +172,11 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 								<input name="name" required autocomplete="off" />
 							</label>
 						)}
+						{setup && (
+							<label>
+								<input type="checkbox" name="recover" /> Replace a lost admin token for this team and name
+							</label>
+						)}
 						<p class="error" role="alert">
 							{error}
 						</p>
@@ -219,7 +231,10 @@ function App() {
 	const [settings, setSettings] = useState(location.hash === "#/settings");
 	const [profile, setProfile] = useState<Profile | null>(null);
 	useEffect(() => {
-		const route = () => setSettings(location.hash === "#/settings");
+		const route = () => {
+			followInvitation(location);
+			setSettings(location.hash === "#/settings");
+		};
 		window.addEventListener("hashchange", route);
 		return () => window.removeEventListener("hashchange", route);
 	}, []);

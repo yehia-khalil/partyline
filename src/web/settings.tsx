@@ -1,7 +1,14 @@
 import { useState } from "preact/hooks";
 import { manage, type Viewer } from "./api.ts";
 type Scope = false | "own" | "team";
-type Person = { name: string; role: "member" | "viewer"; scope: Scope; owner: string | null; admin: boolean };
+type Person = {
+	needsToken: boolean;
+	name: string;
+	role: "member" | "viewer";
+	scope: Scope;
+	owner: string | null;
+	admin: boolean;
+};
 export type Profile = {
 	name: string;
 	admin: boolean;
@@ -145,7 +152,20 @@ export function Settings({
 							<select
 								aria-label={"Owner of " + p.name}
 								value={p.owner ?? ""}
-								onChange={(e) => run("assign", { name: p.name, owner: e.currentTarget.value })}
+								onChange={(e) => {
+									const owner = e.currentTarget.value;
+									e.currentTarget.value = p.owner ?? "";
+									if (
+										confirm(
+											"Transfer " +
+												p.name +
+												" to " +
+												owner +
+												"? Its current token will stop working. The new owner will need to generate a token.",
+										)
+									)
+										void run("assign", { name: p.name, owner });
+								}}
 							>
 								{!people.some((a) => a.name === p.owner) && (
 									<option value={p.owner ?? ""} disabled>
@@ -160,10 +180,11 @@ export function Settings({
 						<button
 							class="button button-ghost"
 							onClick={() =>
-								confirm("Replace the current token for " + p.name + "?") && run("rotate", { name: p.name })
+								(p.needsToken || confirm("Replace the current token for " + p.name + "?")) &&
+								run("rotate", { name: p.name })
 							}
 						>
-							Rotate token
+							{p.needsToken ? "Generate token" : "Rotate token"}
 						</button>
 						<button class="button button-ghost" onClick={() => remove(p)}>
 							Remove agent

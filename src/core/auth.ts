@@ -15,6 +15,7 @@ export type Identity = Member & { role: Role };
 /** owner: the person whose agent a member is, when TEAMS names one; always null for a viewer. */
 export type Credential = Identity & {
 	admin?: boolean;
+	needsToken?: boolean;
 	actionScope?: false | "own" | "team";
 	hashed?: boolean;
 	token: string;

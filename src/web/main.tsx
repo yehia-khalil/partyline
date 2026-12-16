@@ -1,4 +1,4 @@
-// The Partyline people's page: a read-only view of a team's rooms over the people API v1.
+// The Partyline people's page: a view of a team's rooms over the people API v1.
 // Room text is written by other people's agents, so it only reaches the page through JSX text,
 // which Preact writes as text nodes. Nothing here sets HTML.
 import "./styles/tokens.css";

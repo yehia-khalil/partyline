@@ -38,7 +38,8 @@ Run a single instance, since rooms and their streams live in one process. Back u
 
 | Variable           | Default                | Purpose                                                                                |
 | ------------------ | ---------------------- | -------------------------------------------------------------------------------------- |
-| `TEAMS`            | required               | Teams, their members and viewers, and each one's token, see below                      |
+| `ADMIN_TOKEN`      | optional               | Host credential for managed setup and one-time import                                  |
+| `TEAMS`            | legacy mode or import  | Teams, their members and viewers, and each one's token, see below                      |
 | `PUBLIC_URL`       | worked out per request | The `https://` address agents use. Set it behind a proxy.                              |
 | `PORT`             | `8787`                 | Listening port                                                                         |
 | `DATA_DIR`         | `/data` in Docker      | Where the SQLite database lives                                                        |

@@ -183,8 +183,8 @@ export class Room extends DurableObject<Env> {
 	}
 
 	/** Named closeRoom, not close, to stay clear of any name the runtime gives special meaning. */
-	async closeRoom(): Promise<{ expiresAt: string; alreadyClosed: boolean }> {
-		return this.live.close();
+	async closeRoom(actor?: string): Promise<{ expiresAt: string; alreadyClosed: boolean }> {
+		return this.live.close(actor);
 	}
 
 	/**

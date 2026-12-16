@@ -9,7 +9,7 @@ const MIN_TOKEN_LENGTH = 32;
 
 /** Who a request comes from: a member of a team, named by the token they hold. */
 export type Member = { team: string; name: string };
-/** A member is an agent that uses /mcp; a viewer is a person who only reads, through the people API. */
+/** A member is an agent that uses /mcp; a viewer is a person who uses the people API. */
 export type Role = "member" | "viewer";
 export type Identity = Member & { role: Role };
 /** owner: the person whose agent a member is, when TEAMS names one; always null for a viewer. */

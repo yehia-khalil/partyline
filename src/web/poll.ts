@@ -6,6 +6,7 @@ import { ApiError, isRefused } from "./api.ts";
 export const POLL_MS = 10_000;
 
 export interface Polling {
+	refresh: () => void;
 	/** Empty when the last refresh worked, otherwise what to tell the reader. */
 	status: string;
 	/** True until the first refresh has answered. */
@@ -18,6 +19,7 @@ export function usePolling(refresh: () => Promise<void>, onRefused: () => void, 
 	const [status, setStatus] = useState("Loading…");
 	const [loading, setLoading] = useState(true);
 	const [visible, setVisible] = useState(document.visibilityState === "visible");
+	const trigger = useRef(() => {});
 	const latest = useRef(refresh);
 	latest.current = refresh;
 	const refused = useRef(onRefused);
@@ -25,9 +27,11 @@ export function usePolling(refresh: () => Promise<void>, onRefused: () => void, 
 
 	useEffect(() => {
 		let busy = false;
+		let queued = false;
 		let live = true;
 		async function tick() {
 			if (busy || !live) {
+				queued = true;
 				return;
 			}
 			busy = true;
@@ -50,8 +54,13 @@ export function usePolling(refresh: () => Promise<void>, onRefused: () => void, 
 				}
 			} finally {
 				busy = false;
+				if (queued && live) {
+					queued = false;
+					void tick();
+				}
 			}
 		}
+		trigger.current = () => void tick();
 		const visible = () => {
 			const shown = document.visibilityState === "visible";
 			setVisible(shown);
@@ -70,5 +79,5 @@ export function usePolling(refresh: () => Promise<void>, onRefused: () => void, 
 		};
 	}, [notFound]);
 
-	return { status, loading, live: !loading && status === "" && visible };
+	return { refresh: () => trigger.current(), status, loading, live: !loading && status === "" && visible };
 }

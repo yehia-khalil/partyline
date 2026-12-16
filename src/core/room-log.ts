@@ -48,6 +48,7 @@ export type Participant = { name: string; firstSeen: string; lastSeen: string };
 export type StreamHolder = { name: string; role: "member" | "viewer" };
 export type TaskEvent = { seq: number; at: string; actor: string; action: string; detail: string | null };
 export type NewTask = { title: string; doneWhen?: string; priority?: Priority; due?: string; waitsFor?: number[] };
+type ReviewAuthority = { members: string[] } | { reviewedCreator: string };
 export type TaskChange =
 	| { action: "claim" }
 	| { action: "release" }
@@ -57,9 +58,9 @@ export type TaskChange =
 	 * to every member once the creator is no longer one of them, and reclaim is refused while the
 	 * holder still is.
 	 */
-	| { action: "confirm"; members: string[] }
+	| ({ action: "confirm" } & ReviewAuthority)
 	| { action: "hand_off"; to: string }
-	| { action: "send_back"; reason: string; members: string[] }
+	| ({ action: "send_back"; reason: string } & ReviewAuthority)
 	| { action: "reclaim"; members: string[] }
 	/** waitsFor replaces the list of tasks this one waits for; [] clears it. */
 	| { action: "edit"; priority?: Priority; due?: string | null; waitsFor?: number[]; members: string[] };
@@ -463,8 +464,10 @@ export class RoomLog {
 				throw new RoomError(`Only the creator of task #${number} (${task.createdBy}) can do that.`);
 			}
 		};
-		const creatorOnDone = (members: string[]) => {
-			creatorOnly(members);
+		const creatorOnDone = (authority: ReviewAuthority) => {
+			// The people API grants review for this immutable creator only.
+			if ("members" in authority) creatorOnly(authority.members);
+			else if (authority.reviewedCreator !== task.createdBy) throw new RoomError("Task creator changed.");
 			if (task.status !== "done") {
 				throw new RoomError(`Task #${number} is not marked done yet.`);
 			}
@@ -513,12 +516,12 @@ export class RoomLog {
 				line = `task #${number} marked done by ${actor}`;
 				break;
 			case "confirm":
-				creatorOnDone(change.members);
+				creatorOnDone(change);
 				next = { status: "confirmed", holder: task.holder };
 				line = `task #${number} confirmed by ${actor}`;
 				break;
 			case "send_back":
-				creatorOnDone(change.members);
+				creatorOnDone(change);
 				next = { status: "claimed", holder: task.holder };
 				line = `task #${number} sent back to ${task.holder} by ${actor}`;
 				detail = change.reason;

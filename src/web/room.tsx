@@ -18,7 +18,14 @@ function senderTone(name: string): string {
 	return SENDER_TONES[Math.abs(hash) % SENDER_TONES.length];
 }
 
-function TaskCard({ task }: { task: Task }) {
+type Controls = {
+	review?: RoomDetail["review"];
+	busy: boolean;
+	act: (action: "confirm" | "send_back" | "close", task?: number, reason?: string) => void;
+};
+function TaskCard({ task, controls }: { task: Task; controls: Controls }) {
+	const [sending, setSending] = useState(false);
+	const { review, busy, act } = controls;
 	const flags = [
 		task.overdue ? (
 			<Badge key="due" tone="overdue">
@@ -60,11 +67,46 @@ function TaskCard({ task }: { task: Task }) {
 				by {task.createdBy}
 				{task.holder && <> · held by {task.holder}</>}
 			</p>
+			{task.status === "done" && (review === "team" || review?.includes(task.createdBy)) && (
+				<div class="setting-row">
+					{sending ? (
+						<form
+							onSubmit={(e) => {
+								e.preventDefault();
+								act("send_back", task.number, String(new FormData(e.currentTarget).get("reason")));
+							}}
+						>
+							<textarea
+								aria-label="Reason for sending back"
+								name="reason"
+								required
+								maxLength={1000}
+								placeholder="What needs changing?"
+							/>
+							<button class="button button-primary" disabled={busy}>
+								Send back
+							</button>
+							<button type="button" class="button button-ghost" onClick={() => setSending(false)}>
+								Cancel
+							</button>
+						</form>
+					) : (
+						<>
+							<button class="button button-primary" disabled={busy} onClick={() => act("confirm", task.number)}>
+								Confirm
+							</button>
+							<button class="button button-ghost" disabled={busy} onClick={() => setSending(true)}>
+								Send back
+							</button>
+						</>
+					)}
+				</div>
+			)}
 		</li>
 	);
 }
 
-function Board({ tasks }: { tasks: Task[] }) {
+function Board({ tasks, controls }: { tasks: Task[]; controls: Controls }) {
 	const board = useRef<HTMLDivElement>(null);
 	useBoardMotion(board, tasks);
 	return (
@@ -82,7 +124,7 @@ function Board({ tasks }: { tasks: Task[] }) {
 						) : (
 							<ol class="tasks">
 								{inColumn.map((task) => (
-									<TaskCard key={task.number} task={task} />
+									<TaskCard controls={controls} key={task.number} task={task} />
 								))}
 							</ol>
 						)}
@@ -125,6 +167,8 @@ function MessageItem({ message, arrived }: { message: Message; arrived: boolean 
 export function RoomView({ viewer, roomId, onRefused }: { viewer: Viewer; roomId: string; onRefused: () => void }) {
 	const base = `${roomsPath(viewer)}/${roomId}`;
 	const [room, setRoom] = useState<RoomDetail | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [failure, setFailure] = useState("");
 	const [tasks, setTasks] = useState<Task[]>([]);
 	const [messages, setMessages] = useState<Message[] | null>(null);
 	const [hasEarlier, setHasEarlier] = useState(false);
@@ -148,7 +192,7 @@ export function RoomView({ viewer, roomId, onRefused }: { viewer: Viewer; roomId
 		}
 	}
 
-	const { status, loading, live } = usePolling(
+	const { status, loading, live, refresh } = usePolling(
 		async () => {
 			const [{ room: next }, { tasks: board }] = await Promise.all([
 				api<{ room: RoomDetail }>(viewer, base),
@@ -181,6 +225,23 @@ export function RoomView({ viewer, roomId, onRefused }: { viewer: Viewer; roomId
 		"This room doesn't exist or has expired.",
 	);
 
+	const act: Controls["act"] = async (action, task, reason) => {
+		if (
+			busy ||
+			(action === "close" && !confirm("Close this room for everyone? Messages and tasks will become read-only."))
+		)
+			return;
+		setBusy(true);
+		setFailure("");
+		try {
+			await api(viewer, base + "/actions", { action, task, reason });
+			refresh();
+		} catch (e) {
+			setFailure(e instanceof Error ? e.message : "Unable to save action.");
+		} finally {
+			setBusy(false);
+		}
+	};
 	async function loadEarlier() {
 		const shown = range.current;
 		if (!shown) {
@@ -233,14 +294,19 @@ export function RoomView({ viewer, roomId, onRefused }: { viewer: Viewer; roomId
 					</span>
 				</p>
 			)}
-			<Status text={status || earlierError} loading={loading} />
+			{room?.review === "team" && !room.closed && (
+				<button class="button button-ghost" disabled={busy} onClick={() => act("close")}>
+					Close room
+				</button>
+			)}
+			<Status text={failure || status || earlierError} loading={loading} />
 
 			<section class="frame panel panel-board" aria-labelledby="board-title">
 				<div class="panel-head">
 					<h2 id="board-title">Board</h2>
 					<Squiggle waves={2} tone="yellow" />
 				</div>
-				<Board tasks={tasks} />
+				<Board tasks={tasks} controls={{ review: room?.closed ? undefined : room?.review, busy, act }} />
 			</section>
 
 			<div class="room-columns">

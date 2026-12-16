@@ -1283,6 +1283,14 @@ body::after {
 	border-radius: 0.6rem;
 	font: inherit;
 }
+.task textarea {
+	width: 100%;
+	max-width: 100%;
+	font: inherit;
+}
+.task form {
+	min-width: 0;
+}
 .settings textarea {
 	width: 100%;
 	font-family: var(--font-mono);

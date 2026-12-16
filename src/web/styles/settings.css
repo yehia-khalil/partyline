@@ -1,0 +1,317 @@
+.settings-link {
+	font-weight: 700;
+	text-underline-offset: 4px;
+	white-space: nowrap;
+}
+.settings {
+	max-width: 1032px;
+	margin-inline: auto;
+	overflow-wrap: anywhere;
+}
+.settings-heading,
+.settings-line,
+.pending-invite,
+.identity,
+.agent-actions,
+.settings h2 {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+}
+.settings-heading,
+.pending-invite {
+	justify-content: space-between;
+	flex-wrap: wrap;
+}
+.settings-heading {
+	margin-bottom: var(--space-5);
+}
+.settings-heading span,
+.settings p,
+.removal-hint,
+.pending-invite,
+.column-labels,
+.setting-control span {
+	color: var(--text-muted);
+}
+.settings-heading strong {
+	color: var(--text);
+}
+.settings fieldset {
+	margin: 0;
+	padding: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+.settings h2 {
+	font-size: 1.35rem;
+}
+.settings p {
+	margin: var(--space-1) 0 0;
+}
+.settings .error {
+	color: var(--error);
+	margin-top: var(--space-4);
+}
+.settings :is(.invite-band, .directory-block) {
+	padding: var(--space-5) var(--space-6);
+}
+.invite-band {
+	background: var(--surface-2);
+	border-bottom: 2px solid var(--frame-quiet);
+}
+.directory-block + .directory-block {
+	border-top: 2px dashed var(--frame-quiet);
+}
+.settings-line > div {
+	flex: 1;
+}
+.settings-line > :is(input, select) {
+	width: 16rem;
+}
+.settings :is(input, select, textarea) {
+	min-width: 0;
+	max-width: 100%;
+	padding: var(--space-2) var(--space-3);
+	font: inherit;
+	color: var(--text);
+	border: 2px solid var(--field-border);
+	background: var(--field-bg);
+	border-radius: 12px;
+	min-height: 44px;
+}
+.settings input::placeholder {
+	color: var(--text-muted);
+}
+.settings :is(select, input, textarea):hover {
+	border-color: var(--pl-violet);
+}
+.settings select {
+	cursor: pointer;
+	appearance: none;
+	padding-right: 2rem;
+	background-image:
+		linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+		linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+	background-position:
+		right 17px center,
+		right 11px center;
+	background-size: 6px 6px;
+	background-repeat: no-repeat;
+}
+.settings :focus-visible,
+.settings-link:focus-visible {
+	outline: 3px solid var(--pl-violet);
+	outline-offset: 3px;
+}
+.settings .button {
+	font-size: var(--text-body);
+	min-height: 44px;
+	padding: var(--space-2) var(--space-4);
+}
+.settings-line .button {
+	min-width: 11rem;
+}
+.add-agent .button {
+	background: var(--pl-teal);
+}
+.directory-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(236px, 29%) minmax(246px, 33%);
+	align-items: center;
+	gap: var(--space-4);
+	padding-block: var(--space-3);
+	border-bottom: 1px solid var(--dot);
+}
+.directory-row:last-child {
+	border: 0;
+	padding-bottom: 0;
+}
+.column-labels,
+.setting-control span {
+	font-size: var(--text-small);
+	font-weight: 700;
+}
+.column-labels {
+	padding-block: var(--space-4) var(--space-2);
+}
+.setting-control span {
+	display: none;
+}
+.setting-control select {
+	width: 100%;
+}
+.identity {
+	font-size: 1rem;
+	min-width: 0;
+}
+.initial,
+.agent-icon {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 36px;
+	height: 36px;
+	background: var(--pl-teal);
+	border: 2px solid var(--pl-night);
+	border-radius: 50%;
+	color: var(--pl-night);
+	font-weight: 900;
+	font-family: var(--font-display);
+}
+.directory-row:nth-child(odd) .initial {
+	background: var(--pl-pink);
+}
+.agent-icon {
+	border-radius: 11px;
+	background: var(--pl-yellow);
+}
+.admin-label {
+	font-weight: 700;
+	font-size: var(--text-small);
+	color: var(--text-muted);
+	background: var(--surface-2);
+	padding: 2px var(--space-2);
+	border-radius: 8px;
+}
+.agent-actions,
+.removal-hint,
+.remove-action {
+	justify-self: end;
+}
+.removal-hint {
+	max-width: 29ch;
+	font-size: var(--text-small);
+}
+.remove-action {
+	border: 0;
+	background: none;
+	color: var(--accent-text);
+	font: inherit;
+	font-weight: 700;
+	cursor: pointer;
+	min-height: 44px;
+}
+.remove-action:hover {
+	text-decoration: underline;
+	text-underline-offset: 4px;
+}
+.agent-actions {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+.agent-actions .button {
+	padding-inline: var(--space-3);
+}
+.pending-invite {
+	margin-top: var(--space-4);
+}
+.issued {
+	margin-top: var(--space-5);
+}
+.settings textarea {
+	width: 100%;
+	font: var(--text-small)/1.5 var(--font-mono);
+	margin-block: var(--space-3);
+}
+@media (min-width: 731px) {
+	.agent-row:not(:has(.setting-control)) {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+}
+@media (max-width: 940px) {
+	.settings :is(.invite-band, .directory-block) {
+		padding: var(--space-5);
+	}
+	.settings-line {
+		flex-wrap: wrap;
+	}
+	.settings-line > div {
+		flex-basis: 100%;
+	}
+	.settings-line > :is(input, select) {
+		flex: 1;
+	}
+	.directory-row {
+		grid-template-columns: minmax(0, 1fr) 17rem;
+	}
+	.directory-row > :nth-child(3) {
+		grid-column: 2;
+		justify-self: start;
+	}
+	.agent-actions {
+		justify-content: start;
+	}
+	.removal-hint {
+		max-width: none;
+	}
+}
+@media (max-width: 730px) {
+	.bar:has(.settings-link) {
+		flex-wrap: wrap;
+	}
+	.bar:has(.settings-link) .who {
+		order: 3;
+		max-width: 100%;
+		overflow-wrap: anywhere;
+	}
+	.bar .settings-link {
+		order: 4;
+		margin-left: auto;
+	}
+	.bar:has(.settings-link) .button {
+		white-space: nowrap;
+	}
+	.settings-heading {
+		display: grid;
+		gap: var(--space-1);
+		margin-bottom: var(--space-4);
+	}
+	.settings :is(.invite-band, .directory-block) {
+		padding: var(--space-4);
+	}
+	.settings-line,
+	.directory-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-3);
+	}
+	.settings-line > :is(select, input) {
+		width: 100%;
+	}
+	.directory-row > :nth-child(3) {
+		grid-column: 1;
+	}
+	.directory-row {
+		padding-block: var(--space-4);
+	}
+	.column-labels {
+		display: none;
+	}
+	.setting-control span {
+		display: block;
+		margin-bottom: var(--space-1);
+	}
+	.settings :is(input, select) {
+		font-size: 1rem;
+	}
+	.agent-actions {
+		width: 100%;
+		justify-content: space-between;
+		gap: var(--space-1);
+	}
+	.agent-actions .button {
+		padding-inline: var(--space-2);
+	}
+	.settings .remove-action {
+		font-size: var(--text-small);
+	}
+	.add-agent {
+		margin-bottom: var(--space-3);
+	}
+}
+@media (forced-colors: active) {
+	.settings select {
+		appearance: auto;
+	}
+}

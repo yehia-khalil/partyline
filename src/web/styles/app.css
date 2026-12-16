@@ -1254,3 +1254,19 @@ body::after {
 		animation: fade-in var(--motion-base) ease backwards;
 	}
 }
+.setting-row {
+	display: flex;
+	gap: 0.75rem;
+	align-items: center;
+	flex-wrap: wrap;
+	padding-block: 0.65rem;
+	border-bottom: 1px solid var(--dot);
+}
+.sign-in > input {
+	max-width: 100%;
+	min-width: 0;
+	padding: 0.6rem;
+	border: 2px solid currentColor;
+	border-radius: 0.6rem;
+	font: inherit;
+}

@@ -206,14 +206,28 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 	);
 }
 
-function Header({ team, onSignOut, settings }: { settings?: string; team: string; onSignOut: () => void }) {
+function Header({
+	team,
+	onSignOut,
+	settings,
+	inSettings,
+}: {
+	inSettings: boolean;
+	settings?: string;
+	team: string;
+	onSignOut: () => void;
+}) {
 	return (
 		<header class="bar">
 			<a class="brand" href="#/" aria-label="Partyline: all rooms">
 				<LogoMark size={40} />
 				<Wordmark />
 			</a>
-			{settings && <a href="#/settings">{settings}</a>}
+			{settings && (
+				<a class="settings-link" href={inSettings ? "#/" : "#/settings"}>
+					{inSettings ? "← All rooms" : settings}
+				</a>
+			)}
 			<span class="who">
 				<span class="who-label">team</span> {team}
 			</span>
@@ -269,6 +283,7 @@ function App() {
 	return (
 		<>
 			<Header
+				inSettings={settings}
 				settings={profile ? (profile.admin ? "Team settings" : "My agents") : undefined}
 				team={viewer.team}
 				onSignOut={() => signOut()}

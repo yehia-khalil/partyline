@@ -18,6 +18,7 @@
 	"vars": { "ROOM_EXPIRY_DAYS": "30" },
 	"durable_objects": {
 		"bindings": [
+			{ "name": "DIRECTORY", "class_name": "TeamDirectory" },
 			{ "name": "ROOM", "class_name": "Room" },
 			{ "name": "TEAM_INDEX", "class_name": "TeamIndex" },
 		],
@@ -25,5 +26,6 @@
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["Room"] },
 		{ "tag": "v2", "new_sqlite_classes": ["TeamIndex"] },
+		{ "tag": "v3", "new_sqlite_classes": ["TeamDirectory"] },
 	],
 }

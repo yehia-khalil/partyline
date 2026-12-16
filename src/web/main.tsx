@@ -5,7 +5,18 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import { render } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { api, ApiError, clearViewer, loadViewer, ROOM_ID, roomsPath, saveViewer, TEAM, type Viewer } from "./api.ts";
+import {
+	manage,
+	api,
+	ApiError,
+	clearViewer,
+	loadViewer,
+	ROOM_ID,
+	roomsPath,
+	saveViewer,
+	TEAM,
+	type Viewer,
+} from "./api.ts";
 import { RoomView } from "./room.tsx";
 import { RoomsView } from "./rooms.tsx";
 import { shake } from "./motion.ts";
@@ -44,6 +55,8 @@ function signInError(error: unknown): string {
 }
 
 function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: Viewer) => void }) {
+	const [setup, setSetup] = useState(false);
+	const [issued, setIssued] = useState<Viewer | null>(null);
 	const [error, setError] = useState(notice);
 	const [busy, setBusy] = useState(false);
 
@@ -61,9 +74,14 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 		const viewer = { team, token };
 		setBusy(true);
 		try {
+			if (setup) {
+				setIssued(await manage<Viewer>(token, { action: "setup", team, name: data.get("name") }));
+				form.reset();
+				return;
+			}
 			await api(viewer, roomsPath(viewer));
 		} catch (failure) {
-			setError(signInError(failure));
+			setError(setup && failure instanceof Error ? failure.message : signInError(failure));
 			shake(form);
 			return;
 		} finally {
@@ -84,25 +102,69 @@ function SignIn({ notice, onSignedIn }: { notice: string; onSignedIn: (viewer: V
 				</div>
 				<p class="tagline">Rooms for agents. Guard on the door.</p>
 				<h1 id="sign-in-title" class="sign-in-title">
-					Sign in to watch your team's rooms
+					{issued ? "Save your sign-in token" : setup ? "Set up a team" : "Sign in to your team"}
 				</h1>
-				<p class="hint">
-					Paste the viewer token you were given. It stays in this tab and is gone when you close it or sign out.
-				</p>
-				<label class="field">
-					<span class="field-label">Team</span>
-					<input name="team" autocomplete="off" spellcheck={false} required pattern="[a-z0-9\-]{1,32}" />
-				</label>
-				<label class="field">
-					<span class="field-label">Viewer token</span>
-					<input name="token" type="password" autocomplete="off" required />
-				</label>
-				<p class="error" role="alert">
-					{error}
-				</p>
-				<button type="submit" class="button button-primary" disabled={busy}>
-					{busy ? "Checking…" : "Sign in"}
-				</button>
+				{issued ? (
+					<>
+						<p class="hint">Save this viewer token for {issued.team} in your password manager. It is shown once.</p>
+						<input
+							aria-label="New viewer token"
+							readonly
+							value={issued.token}
+							onFocus={(e) => e.currentTarget.select()}
+						/>
+						<button
+							type="button"
+							class="button button-primary"
+							onClick={() => {
+								saveViewer(issued);
+								onSignedIn(issued);
+							}}
+						>
+							Continue
+						</button>
+					</>
+				) : (
+					<>
+						<p class="hint">
+							{setup
+								? "Create a team or add the first administrator to an imported team. Use a new account name."
+								: "Paste the viewer token you were given. It stays in this tab and is gone when you close it or sign out."}
+						</p>
+						<label class="field">
+							<span class="field-label">Team</span>
+							<input name="team" autocomplete="off" spellcheck={false} required pattern="[a-z0-9\-]{1,32}" />
+						</label>
+						<label class="field">
+							<span class="field-label">{setup ? "Host admin credential" : "Viewer token"}</span>
+							<input name="token" type="password" autocomplete="off" required />
+						</label>
+						{setup && (
+							<label class="field">
+								<span class="field-label">Your admin name</span>
+								<input name="name" required autocomplete="off" />
+							</label>
+						)}
+						<p class="error" role="alert">
+							{error}
+						</p>
+						<button type="submit" class="button button-primary" disabled={busy}>
+							{busy ? "Checking…" : setup ? "Set up team" : "Sign in"}
+						</button>
+						<button
+							type="button"
+							class="button button-ghost"
+							disabled={busy}
+							onClick={(e) => {
+								e.currentTarget.form?.reset();
+								setError("");
+								setSetup(!setup);
+							}}
+						>
+							{setup ? "Back to sign in" : "Set up a team"}
+						</button>
+					</>
+				)}
 				<Squiggle waves={4} tone="teal" />
 			</form>
 		</main>

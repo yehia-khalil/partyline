@@ -433,7 +433,7 @@ This room is closed.`
 export async function handleRequest(
 	request: Request,
 	rooms: Rooms,
-	teamsJson: string | undefined,
+	teamsJson: string | undefined | import("./directory.ts").Directory,
 	origin: string,
 	assets: WebAssets,
 ): Promise<Response | null> {
@@ -446,7 +446,10 @@ export async function handleRequest(
 	if (url.pathname === "/mcp" || isApi) {
 		let credentials: Credential[];
 		try {
-			credentials = parseTeams(teamsJson);
+			if (typeof teamsJson === "object") {
+				if (url.pathname === "/api/team") return teamsJson.fetch(request);
+				credentials = await teamsJson.accounts();
+			} else credentials = parseTeams(teamsJson);
 		} catch (error) {
 			console.error(`partyline: ${(error as Error).message}`);
 			return isApi ? apiError(500, "Server misconfigured.") : new Response("Server misconfigured", { status: 500 });

@@ -2,7 +2,8 @@
  * partyline on Node: one process, rooms in a SQLite file, room streams over WebSockets.
  *
  * Environment:
- *   TEAMS       JSON object of team name to its members and viewers, each name to token (required)
+ *   TEAMS       JSON object of team name to its members and viewers, each name to token
+ *   ADMIN_TOKEN host credential to enable managed teams
  *   ROOM_EXPIRY_DAYS  days after its latest activity a room is deleted (default 30)
  *   PORT        port to listen on (default 8787)
  *   DATA_DIR    where partyline.db lives (default ./data)
@@ -18,7 +19,7 @@ import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { type WebSocket, WebSocketServer } from "ws";
 import { handleRequest, parseExpiryDays } from "../core/app.ts";
-import { parseTeams } from "../core/auth.ts";
+import { openDirectory } from "../core/directory.ts";
 import { deliverCheck, LiveRoom, type RoomStreams } from "../core/live-room.ts";
 import { alarmToSet, RoomLog, type SqlValue } from "../core/room-log.ts";
 import { listTeamRooms, type Rooms, roomKey } from "../core/rooms.ts";
@@ -27,15 +28,6 @@ import type { WebAssets } from "../core/web.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 const dataDir = process.env.DATA_DIR ?? "./data";
-
-try {
-	parseTeams(process.env.TEAMS);
-} catch (error) {
-	console.error(
-		`partyline: ${(error as Error).message} Set it like TEAMS='{"core":{"members":{"alice-claude":"<64-character token>"}}}'.`,
-	);
-	process.exit(1);
-}
 
 let expiryDays: number;
 try {
@@ -48,6 +40,23 @@ try {
 mkdirSync(dataDir, { recursive: true });
 const db = new DatabaseSync(join(dataDir, "partyline.db"));
 db.exec("PRAGMA journal_mode = WAL");
+db.exec("CREATE TABLE IF NOT EXISTS directory (id INTEGER PRIMARY KEY, data TEXT NOT NULL)");
+const directory = await openDirectory(
+	{
+		read() {
+			const row = db.prepare("SELECT data FROM directory WHERE id=1").get();
+			return row ? JSON.parse(String(row.data)) : null;
+		},
+		write(state) {
+			db.prepare("INSERT OR REPLACE INTO directory(id,data) VALUES(1,?)").run(JSON.stringify(state));
+		},
+	},
+	process.env.TEAMS,
+	process.env.ADMIN_TOKEN,
+).catch((error) => {
+	console.error("partyline:", error.message);
+	process.exit(1);
+});
 const log = new RoomLog({
 	all: <Row>(query: string, ...params: SqlValue[]) => db.prepare(query).all(...params) as Row[],
 });
@@ -186,7 +195,7 @@ async function send(response: Response, out: ServerResponse): Promise<void> {
 const server = createServer(async (request, out) => {
 	try {
 		const origin = originOf(request);
-		const response = await handleRequest(toWebRequest(request, origin), rooms, process.env.TEAMS, origin, assets);
+		const response = await handleRequest(toWebRequest(request, origin), rooms, directory, origin, assets);
 		await send(response ?? new Response("Not found", { status: 404 }), out);
 	} catch (error) {
 		console.error(error);

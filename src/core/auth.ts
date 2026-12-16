@@ -13,7 +13,13 @@ export type Member = { team: string; name: string };
 export type Role = "member" | "viewer";
 export type Identity = Member & { role: Role };
 /** owner: the person whose agent a member is, when TEAMS names one; always null for a viewer. */
-export type Credential = Identity & { token: string; owner: string | null };
+export type Credential = Identity & {
+	admin?: boolean;
+	actionScope?: false | "own" | "team";
+	hashed?: boolean;
+	token: string;
+	owner: string | null;
+};
 
 /**
  * Reads the TEAMS setting: team name to its members and viewers, each a name mapped to a token,
@@ -109,6 +115,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+export async function digest(value: string) {
+	return Array.from(await sha256(value), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 async function sha256(value: string): Promise<Uint8Array> {
 	return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
 }
@@ -137,8 +146,13 @@ export async function identify(request: Request, credentials: Credential[]): Pro
 
 	const presentedDigest = await sha256(presented);
 	let match: Identity | null = null;
-	for (const { team, name, role, token } of credentials) {
-		if (sameDigest(presentedDigest, await sha256(token))) {
+	for (const { team, name, role, token, hashed } of credentials) {
+		if (
+			sameDigest(
+				presentedDigest,
+				hashed ? Uint8Array.from(token.match(/../g)!, (b) => parseInt(b, 16)) : await sha256(token),
+			)
+		) {
 			match = { team, name, role };
 		}
 	}

@@ -23,7 +23,7 @@ const HEADERS = {
 };
 
 /** A JSON reply. Text fields are plain JSON strings, never HTML. */
-function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
+export function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
 	return new Response(JSON.stringify(body), { status, headers: { ...HEADERS, ...extra } });
 }
 

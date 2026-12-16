@@ -22,7 +22,7 @@ export interface Rooms {
 	read(team: string, roomId: string, since: number, limit: number): Promise<Message[]>;
 	lastSeq(team: string, roomId: string): Promise<number>;
 	/** Closes a room for posting and streaming, ends its open streams, and says when it will expire. */
-	close(team: string, roomId: string): Promise<{ expiresAt: string; alreadyClosed: boolean }>;
+	close(team: string, roomId: string, actor?: string): Promise<{ expiresAt: string; alreadyClosed: boolean }>;
 	isClosed(team: string, roomId: string): Promise<boolean>;
 	/** Adds a task to the room's board and pushes its board line to the room's streams. */
 	addTask(team: string, roomId: string, actor: string, task: NewTask): Promise<Task>;

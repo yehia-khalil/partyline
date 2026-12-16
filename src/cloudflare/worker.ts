@@ -36,7 +36,7 @@ function roomsOn(env: Env): Rooms {
 		post: (team, roomId, sender, text) => room(env, team, roomId).post(sender, text),
 		read: (team, roomId, since, limit) => room(env, team, roomId).read(since, limit),
 		lastSeq: (team, roomId) => room(env, team, roomId).lastSeq(),
-		close: (team, roomId) => room(env, team, roomId).closeRoom(),
+		close: (team, roomId, actor) => room(env, team, roomId).closeRoom(actor),
 		isClosed: (team, roomId) => room(env, team, roomId).isClosed(),
 		addTask: (team, roomId, actor, task) => room(env, team, roomId).addTask(actor, task),
 		updateTask: (team, roomId, actor, number, change) => room(env, team, roomId).updateTask(actor, number, change),

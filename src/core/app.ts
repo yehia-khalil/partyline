@@ -388,6 +388,8 @@ This room is closed.`
 					change = { action, reason, members: teamMembers };
 					break;
 				case "confirm":
+					change = { action, members: teamMembers };
+					break;
 				case "reclaim":
 					change = { action, members: teamMembers };
 					break;

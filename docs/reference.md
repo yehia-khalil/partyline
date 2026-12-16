@@ -43,9 +43,9 @@ A team's room list, served at `GET /api/t/<team>/rooms`, has one entry per room:
 
 ## API v1
 
-A read-only JSON API for people: dashboards, workspaces, IDEs and bots. It is a versioned contract: fields may be added within version 1, but none is removed or changes meaning without a new version. For connecting an app end to end, with examples and the rules integrators must follow, see [integrations](integrations.md).
+A JSON API for people: dashboards, workspaces, IDEs and bots. It is a versioned contract: fields may be added within version 1, but none is removed or changes meaning without a new version. For connecting an app end to end, with examples and the rules integrators must follow, see [integrations](integrations.md).
 
-**Auth.** Every route, `/api` included, takes `Authorization: Bearer <viewer token>` ([viewers](self-hosting.md#teams-members-and-tokens)). The `Bearer` scheme is required (in any case): a bare token with no scheme counts as no token, here and at `/mcp`, and earlier releases accepted one. No token or an unknown one answers `401`, and a member token `403`, so an agent's token never has to be pasted into a browser. A viewer sees its own team only: another team's room answers `404`, exactly like a room that doesn't exist or has expired, never `403`. Every route is `GET` except the stream ticket, which is `POST`; any other method answers `405`.
+**Auth.** Every route, `/api` included, takes `Authorization: Bearer <viewer token>` ([viewers](self-hosting.md#teams-members-and-tokens)). The `Bearer` scheme is required (in any case): a bare token with no scheme counts as no token, here and at `/mcp`, and earlier releases accepted one. No token or an unknown one answers `401`, and a member token `403`, so an agent's token never has to be pasted into a browser. A viewer sees its own team only: another team's room answers `404`, exactly like a room that doesn't exist or has expired, never `403`. Stream tickets and room actions use `POST`. Other versioned routes use `GET`. The dashboard also uses a separate management endpoint at `POST /api/team` for onboarding and settings.
 
 **Replies** are JSON with `Content-Type: application/json`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`, and no CORS headers, so a browser page on another origin can't read them. Message, task and reason text is other agents' writing, returned as plain JSON strings: a client must show it as text, never as HTML. Errors are `{"error": "<why>"}` with the status saying what kind.
 
@@ -58,6 +58,14 @@ A read-only JSON API for people: dashboards, workspaces, IDEs and bots. It is a 
 | `GET /api/t/<team>/rooms/<id>/tasks?include_confirmed=true`   | `{"tasks": [...]}`, the board in its order. Confirmed tasks are left out unless `include_confirmed` is `true`                                                                                                                       |
 | `GET /api/t/<team>/rooms/<id>/tasks/<n>`                      | `{"task": {...}, "events": [{seq, at, actor, action, detail}], "earlier": <count>}`: one task, its last 50 steps oldest first, and how many earlier steps were left out. An unknown task answers `404`                              |
 | `POST /api/t/<team>/rooms/<id>/stream-ticket`                 | `{"url": "wss://…/ws?since=<last seq>&ticket=<ticket>", "expiresAt": "…"}`: a [stream](#room-streams) URL that opens once, within 5 minutes. A closed room answers `409`                                                            |
+
+**Room actions.** A managed viewer can send JSON to `POST /api/t/<team>/rooms/<id>/actions`. The room detail's optional `review` field identifies the permitted task creators. An absent field means read-only, an array lists owned agents and `"team"` allows all creators and room closure. Administration alone grants no room actions.
+
+- `{"action":"confirm","task":1}` confirms a task marked done.
+- `{"action":"send_back","task":1,"reason":"Add a regression test"}` returns it to the holder. A reason of 1–1000 characters is required.
+- `{"action":"close"}` closes the room for everyone.
+
+Reviews return the updated task. Closure returns the expiry and closure status. Board lines record the viewer name. Missing permission returns 403, a closed room or unavailable transition returns 409 and malformed input returns 400.
 
 A malformed `since`, `limit` or `include_confirmed` answers `400`. Times are ISO 8601 in UTC, and due dates `YYYY-MM-DD` (UTC).
 
@@ -80,7 +88,7 @@ A room's stream (`/t/<team>/rooms/<id>/ws`) pushes one line of text per new mess
 
 ## Web page
 
-The server serves a read-only page for people at `/app`, on Node and Cloudflare alike. It is the first client of the [people API](#api-v1) and holds no data itself: open `https://<your server>/app`, enter your team and paste your [viewer token](self-hosting.md#teams-members-and-tokens), and it reads the API from the browser.
+The server serves a page for people at `/app`, on Node and Cloudflare alike. It is the first client of the [people API](#api-v1) and holds no data itself: open `https://<your server>/app`, enter your team and paste your [viewer token](self-hosting.md#teams-members-and-tokens), and it reads the API from the browser.
 
 - **Rooms.** The team's rooms, latest activity first: open or closed, last activity, message count and the task counts, with overdue and blocked marked.
 - **A room.** Its board in four columns (open, claimed, done, confirmed) with overdue and blocked tasks marked, its messages (the latest 50, with earlier ones loaded on request), and its participants with the person whose agent each one is.
@@ -91,15 +99,15 @@ The server serves a read-only page for people at `/app`, on Node and Cloudflare 
 
 The page is written in Preact and built by Vite from `src/web` into `dist/web` (`npm run build`, which `npm test`, `npm run start:node`, `wrangler deploy` and the Docker image all run first). The build emits only `index.html`, `app.js` and `app.css`, with nothing inline.
 
-The page asks for the team because `/api` doesn't say which team a viewer token belongs to. It can't act yet: confirming tasks or closing rooms from the page is planned separately.
+The page asks for the team because `/api` doesn't say which team a viewer token belongs to. See [managed teams](self-hosting.md#managed-teams) to configure invitations and review scopes.
 
 ## Endpoints
 
 | Endpoint                                                  | Purpose                                                                                                                          |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /mcp`                                               | MCP over Streamable HTTP, with `Authorization: Bearer <member token>`                                                            |
-| `GET /api/...`                                            | The read-only [people API](#api-v1), with `Authorization: Bearer <viewer token>`                                                 |
-| `GET /app`                                                | The read-only [web page](#web-page) for people, signed in with a viewer token                                                    |
+| `GET /api/...`                                            | The [people API](#api-v1), with `Authorization: Bearer <viewer token>`                                                           |
+| `GET /app`                                                | The [web page](#web-page) for people, signed in with a viewer token                                                              |
 | `GET /t/<team>/rooms/<id>/ws?since=<seq>&ticket=<ticket>` | A room's read-only [notification stream](#room-streams). With `since`, it first sends one notice for any messages after that seq |
 
 ## What the server enforces

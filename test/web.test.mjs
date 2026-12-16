@@ -121,3 +121,23 @@ test("an invite in the active dashboard tab re-enters onboarding, normal navigat
 	assert.equal(count, 1);
 	assert.equal(invitationFromHash("#invite/" + code), code);
 });
+
+test("a refresh requested after saving waits for a new board even during an earlier poll", async () => {
+	const { serialRefresh } = await import("../src/web/refresh.ts");
+	const first = Promise.withResolvers(),
+		second = Promise.withResolvers();
+	let calls = 0,
+		ready = false;
+	const refresh = serialRefresh(() => (++calls === 1 ? first.promise : second.promise));
+	const initial = refresh();
+	const saved = refresh().then(() => {
+		ready = true;
+	});
+	first.resolve();
+	await initial;
+	assert.equal(calls, 2);
+	assert.equal(ready, false);
+	second.resolve();
+	await saved;
+	assert.equal(ready, true);
+});

@@ -65,8 +65,9 @@ export class LiveRoom {
 	}
 
 	/** Closes the room for posting and streaming, ends its open streams after a last frame, and says when it will expire. */
-	async close(): Promise<{ expiresAt: string; alreadyClosed: boolean }> {
-		const { alreadyClosed } = this.log.close(this.key);
+	async close(actor?: string): Promise<{ expiresAt: string; alreadyClosed: boolean }> {
+		const { alreadyClosed, line } = this.log.close(this.key, actor);
+		if (line) this.push(line);
 		this.streams.send(formatClosed(this.roomId));
 		this.streams.end("room closed");
 		await this.afterChange();

@@ -13,6 +13,7 @@ export type RoomSummary = {
 };
 export type Participant = { name: string; owner: string | null; lastSeen: string; connected: boolean };
 export type RoomDetail = {
+	review?: "team" | string[];
 	opened: string;
 	closed: string | null;
 	lastActivity: string;
@@ -78,9 +79,15 @@ export class ApiError extends Error {
 export const isRefused = (error: unknown) =>
 	error instanceof ApiError && (error.status === 401 || error.status === 403);
 
-export async function api<T>(viewer: Viewer, path: string): Promise<T> {
+export async function api<T>(viewer: Viewer, path: string, bodyData?: unknown): Promise<T> {
 	const response = await fetch(path, {
-		headers: { Authorization: `Bearer ${viewer.token}`, Accept: "application/json" },
+		method: bodyData ? "POST" : "GET",
+		body: bodyData ? JSON.stringify(bodyData) : undefined,
+		headers: {
+			Authorization: `Bearer ${viewer.token}`,
+			Accept: "application/json",
+			...(bodyData ? { "Content-Type": "application/json" } : {}),
+		},
 		cache: "no-store",
 		credentials: "omit",
 		referrerPolicy: "no-referrer",

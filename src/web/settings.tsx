@@ -43,7 +43,26 @@ export function Settings({
 }) {
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [secret, setSecret] = useState("");
+	const [issued, setIssued] = useState<{ invite: boolean; token: string } | null>(null);
+	const [client, setClient] = useState("claude");
+	const codex = issued && !issued.invite && client === "codex";
+	const endpoint = location.origin + "/mcp";
+	const value = issued?.invite
+		? location.origin + "/app#invite/" + issued.token
+		: codex
+			? issued.token
+			: issued
+				? JSON.stringify(
+						{
+							mcpServers: {
+								[viewer.team]: { type: "http", url: endpoint, headers: { Authorization: "Bearer " + issued.token } },
+							},
+						},
+						null,
+						2,
+					)
+				: "";
+	const variable = "PARTYLINE_" + viewer.team.toUpperCase().replaceAll("-", "_") + "_TOKEN";
 	const [scope, setScope] = useState<Scope>(false);
 	const people = profile.people.filter((p) => p.role === "viewer");
 	const agents = profile.people.filter((p) => p.role === "member");
@@ -51,27 +70,10 @@ export function Settings({
 		if (busy) return;
 		setBusy(true);
 		setError("");
-		setSecret("");
+		setIssued(null);
 		try {
 			const result = await manage<{ token?: string }>(viewer.token, { team: viewer.team, action, ...options });
-			if (result.token)
-				setSecret(
-					action === "invite"
-						? location.origin + "/app#invite/" + result.token
-						: JSON.stringify(
-								{
-									mcpServers: {
-										[viewer.team]: {
-											type: "http",
-											url: location.origin + "/mcp",
-											headers: { Authorization: "Bearer " + result.token },
-										},
-									},
-								},
-								null,
-								2,
-							),
-				);
+			if (result.token) setIssued({ invite: action === "invite", token: result.token });
 			await refresh();
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "Could not save changes.");
@@ -274,23 +276,53 @@ export function Settings({
 					{error}
 				</p>
 			)}
-			{secret && (
+			{issued && (
 				<div
 					class="issued frame panel"
 					ref={(el) => {
 						if (el) el.scrollIntoView({ block: "nearest" });
 					}}
 				>
-					<h2>{secret.startsWith("{") ? "MCP configuration" : "Single-use invite link"}</h2>
+					<h2>{!issued.invite ? "MCP configuration" : "Single-use invite link"}</h2>
+					{!issued.invite && (
+						<label class="field">
+							<span>Connect with</span>
+							<select value={client} onChange={(e) => setClient(e.currentTarget.value)}>
+								<option value="claude">Claude Code</option>
+								<option value="codex">Codex CLI</option>
+							</select>
+						</label>
+					)}
+					{codex && (
+						<>
+							<p>From your Partyline checkout, run this once to connect the team and install the guard.</p>
+							<textarea
+								aria-label="Codex setup command"
+								readonly
+								rows={2}
+								value={`node hooks/install.mjs --codex ${viewer.team} ${endpoint}`}
+								onFocus={(e) => e.currentTarget.select()}
+							/>
+							<p>
+								Set <code>{variable}</code> to the agent token below in the environment that starts Codex. Restart Codex
+								and review the Partyline hooks with <code>/hooks</code>.
+							</p>
+						</>
+					)}
 					<p>Save this now. It will only be shown once.</p>
 					<textarea
 						aria-label="Copy this value"
 						readonly
-						rows={secret.startsWith("{") ? 10 : 3}
-						value={secret}
+						rows={codex ? 2 : !issued.invite ? 10 : 3}
+						value={value}
 						onFocus={(e) => e.currentTarget.select()}
 					/>
-					<button class="button button-ghost" onClick={() => setSecret("")}>
+					<button
+						class="button button-ghost"
+						onClick={() => {
+							setIssued(null);
+						}}
+					>
 						Dismiss
 					</button>
 				</div>

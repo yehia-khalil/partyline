@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * Installs the partyline guard hook for Claude Code.
+ * Installs the partyline guard hook for Claude Code or Codex CLI.
+ *   node hooks/install.mjs --codex TEAM URL   connect a team and install Codex hooks
+ *   node hooks/install.mjs --codex [--uninstall]   refresh or remove Codex hooks
  *
  *   node hooks/install.mjs [settings.json ...]          install (default: $CLAUDE_CONFIG_DIR or ~/.claude)
  *   node hooks/install.mjs --uninstall [settings.json ...]
@@ -29,15 +31,29 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const uninstall = process.argv.includes("--uninstall");
-const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+const codex = process.argv.includes("--codex");
+const files = process.argv.slice(2).filter((arg) => arg !== "--uninstall" && arg !== "--codex");
+const configDir = codex
+	? resolve(process.env.CODEX_HOME || join(homedir(), ".codex"))
+	: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 const stateDir = join(configDir, "partyline");
 const guard = join(stateDir, "room-guard.mjs");
-const command = `node ${JSON.stringify(guard)}`;
-const files = process.argv.slice(2).filter((arg) => arg !== "--uninstall");
-const targets = files.length ? files.map((file) => resolve(file)) : [join(configDir, "settings.json")];
+const targets = codex
+	? [join(configDir, "hooks.json")]
+	: files.length
+		? files.map((file) => resolve(file))
+		: [join(configDir, "settings.json")];
+let command = `node ${JSON.stringify(guard)}`;
+if (codex && !uninstall) {
+	mkdirSync(configDir, { recursive: true });
+	refuseSymlink(targets[0]);
+	const { connect } = await import("./codex-install.mjs");
+	const names = connect(files);
+	command = "node '" + guard.replaceAll("'", "'\\''") + "' --codex " + names.join(" ");
+}
 
 const entries = {
-	PreToolUse: { matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] },
+	PreToolUse: { matcher: codex ? ".*" : "*", hooks: [{ type: "command", command, timeout: 10 }] },
 	PostToolUse: { matcher: "^mcp__.+__.+$", hooks: [{ type: "command", command, timeout: 10 }] },
 	UserPromptSubmit: { hooks: [{ type: "command", command, timeout: 10 }] },
 };
@@ -87,7 +103,13 @@ for (const target of targets) {
 
 	settings.hooks ??= {};
 	for (const [event, entry] of Object.entries(entries)) {
-		const kept = (settings.hooks[event] ?? []).filter((group) => !isOurs(group));
+		const groups = settings.hooks[event] ?? [];
+		const kept = codex
+			? groups.flatMap((group) => {
+					const hooks = group.hooks.filter((h) => !String(h.command ?? "").includes("partyline/room-guard.mjs"));
+					return hooks.length ? [{ ...group, hooks }] : [];
+				})
+			: groups.filter((group) => !isOurs(group));
 		settings.hooks[event] = uninstall ? kept : [...kept, entry];
 		if (settings.hooks[event].length === 0) {
 			delete settings.hooks[event];
@@ -101,11 +123,14 @@ for (const target of targets) {
 
 if (uninstall) {
 	rmSync(guard, { force: true });
+	if (codex) rmSync(join(stateDir, "codex.mjs"), { force: true });
 } else {
 	mkdirSync(stateDir, { recursive: true });
+	if (codex) atomicWrite(join(stateDir, "codex.mjs"), readFileSync(join(here, "codex.mjs")));
 	atomicWrite(guard, readFileSync(join(here, "room-guard.mjs")));
 	console.log(`Guard copied to ${guard}`);
 	installWeights();
+	if (codex) console.log("Restart Codex and review the Partyline hooks with /hooks before reading a room.");
 }
 
 /** Parses JSON, or returns undefined when it isn't. */

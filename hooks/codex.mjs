@@ -17,6 +17,7 @@ export function weighPatch(command, cwd, weigh) {
 		operation = kind;
 		const file_path = path.trim();
 		const next = { ...weigh(kind === "Add File" ? "Write" : "Edit", { file_path }, cwd), file_path };
+		if (kind === "Delete File") next.weight = "approve";
 		if (next.weight === "approve") return next;
 		if (!result || next.weight === "notify") result = next;
 	}

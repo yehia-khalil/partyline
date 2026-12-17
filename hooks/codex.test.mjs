@@ -95,6 +95,11 @@ test("Codex patch decisions include move destinations and reject unreadable inpu
 	assert.deepEqual(calls, ["new", "original", "final"]);
 	assert.equal(weighPatch(undefined, "/work", weigh).weight, "approve");
 });
+test("Codex always requires approval to delete a file, even when the tool weight is notify", () => {
+	const weigh = () => ({ weight: "notify" });
+	const command = "*** Begin Patch\n*** Delete File: README.md\n*** End Patch";
+	assert.equal(weighPatch(command, "/work", weigh).weight, "approve");
+});
 
 test("Codex uses the same action weights as Claude Code for the full shared fixture", async (t) => {
 	const { home, repo, install } = setup(t);

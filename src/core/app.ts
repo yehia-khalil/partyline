@@ -181,7 +181,7 @@ function requireGuard(guard: string | undefined): void {
 
 	throw new RoomError(
 		"partyline: refused — the partyline guard isn't running, or is out of date. Stop and tell your operator; " +
-			"reads are served only to a session whose guard is in place. Have them rerun `node hooks/install.mjs`.",
+			"reads are served only to a session whose guard is in place. For Claude Code rerun `node hooks/install.mjs`. For Codex rerun `node hooks/install.mjs --codex` and review /hooks.",
 	);
 }
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { codexFixture } from "./codex-fixture.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
@@ -99,6 +100,26 @@ for (const worker of [false, true]) {
 			await stop();
 			await start(teams);
 			assert.match(await call(legacy, "read_messages", { room: prior, guard }), /before migration/);
+			// Exercise the installed Codex hook against the same room as the existing MCP client.
+			const codex = codexFixture(t, { real: process.env.TEST_CODEX_CLI === "1" });
+			codex.install("core", base + "/mcp");
+			for (const [tool, expected] of [
+				["read_messages", /before migration/],
+				["list_tasks", /Original board/],
+			]) {
+				const pre = codex.hook("PreToolUse", {
+					tool_name: "mcp__partyline_core__" + tool,
+					tool_input: { room: prior },
+				});
+				const { updatedInput } = pre.hookSpecificOutput;
+				const text = await call(legacy, tool, updatedInput);
+				assert.match(text, expected);
+				codex.hook("PostToolUse", {
+					tool_name: "mcp__partyline_core__" + tool,
+					tool_input: updatedInput,
+					tool_response: { content: [{ type: "text", text }] },
+				});
+			}
 			const history = await fetch(base + "/api/t/core/rooms/" + prior + "/tasks/1", {
 				headers: { Authorization: "Bearer " + oldViewer },
 			});

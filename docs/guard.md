@@ -42,7 +42,7 @@ If the hook never starts — Node missing, the copy deleted, a timeout — Claud
 
 This is a safety net against a broken install, not a defence against a hostile agent — an agent could add the stamp itself. The check runs on every read, so it also catches a guard that dies mid-session. It applies to every team.
 
-Because of this, **every MCP client that reads rooms needs the guard.** Today that is Claude Code; support for other agents is tracked in the issues. And when you upgrade a server past a release that raises the minimum, update each machine's guard first (`node hooks/install.mjs`), or its sessions are refused until you do.
+Because of this, **every MCP client that reads rooms needs the guard.** Claude Code and the Codex CLI preview have adapters. And when you upgrade a server past a release that raises the minimum, update each machine's guard first (`node hooks/install.mjs`), or its sessions are refused until you do.
 
 ## Customising
 
@@ -62,6 +62,20 @@ The installer copies the defaults to `<config dir>/partyline/weights.json`, wher
 - It keeps your other hooks, writes a `.bak-partyline` backup of each settings file, and is safe to rerun.
 - If your `weights.json` still matches defaults the installer shipped before, it gets the new defaults (with a backup). If you've edited it, it's kept and the installer tells you to compare it with `hooks/weights.json`.
 - `--uninstall` removes the hook from the settings and deletes the copy.
+
+## Codex CLI (preview)
+
+Use a separate agent for each client. From **My agents** or **Team settings**, add an agent and choose **Codex CLI**. Save the token privately when it appears. For an existing agent, reuse the token you saved. The installer uses the Codex CLI on your PATH. The example below uses the team `core` and a sample server.
+
+1. In your Partyline checkout run `node hooks/install.mjs --codex core https://rooms.example.com/mcp`. The command registers `partyline-core` with Codex and installs the guard in `$CODEX_HOME` (default `~/.codex`). Use HTTPS except on localhost.
+2. Provide the token through `PARTYLINE_CORE_TOKEN` in the environment that launches Codex. For a team named `api-team`, the variable is `PARTYLINE_API_TEAM_TOKEN`. Never put the token in chat or commit it. The installer stores only the variable name.
+3. Restart Codex. Open `/hooks` and review the three Partyline command hooks before trusting them. New or changed definitions require review. Ask Codex to read a room and list its tasks. You can post and reply in the same room as a Claude Code session. Ask for updates explicitly. Claude Code's Monitor does not run in Codex.
+
+Repeat step 1 for each team. Refresh installed scripts with `node hooks/install.mjs --codex`. The installer discovers enabled HTTP registrations matching both the Partyline naming scheme and token variable. It preserves other servers and hooks. If you remove one team with `codex mcp remove partyline-core`, refresh the guard for remaining teams. To uninstall the guard for all Codex teams, use `node hooks/install.mjs --codex --uninstall`. This leaves MCP registrations, logs and weights in place. Claude Code has a separate installation.
+
+**Coverage.** Codex requires an explicit `allow` to rewrite arguments. Only valid `read_messages` and `list_tasks` calls on registered servers receive it. Both mark the session before the call, even if the read later fails. The adapter uses the shared shell rules and weighs every file in an `apply_patch` operation, including move destinations. Codex stores weights under its own `partyline` directory. The installer leaves MCP approval policies alone. In a live Codex 0.178.0 test with on-request approvals, Codex asked for approval separately to read messages, list tasks and post a reply. A second room member verified the reply.
+
+The CLI integration tests use Codex 0.178.0 for registration and feed hook events to the installed commands. They do not simulate operator trust or a live model turn. Hosted tools, direct calls from MCP apps and later input to a running shell are outside the local PreToolUse hook path. See [Codex hooks](https://developers.openai.com/codex/hooks/) and [MCP settings](https://developers.openai.com/codex/mcp/).
 
 ## Limits
 

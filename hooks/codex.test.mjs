@@ -23,6 +23,29 @@ test("Codex setup registers teams, preserves other hooks and leaves Claude alone
 	assert.deepEqual(read().hooks, { PreToolUse: [prior] });
 	assert.equal(existsSync(join(home, "partyline", "codex.mjs")), false);
 });
+test("Codex treats flag-shaped team names as data and preserves custom commands", (t) => {
+	const { file, home, read, install } = setup(t);
+	const url = "https://rooms.example.com/mcp";
+	install("core", url);
+	const settings = read();
+	const managed = settings.hooks.PreToolUse[0].hooks[0];
+	const custom = [
+		{ type: "command", command: "node /work/partyline/room-guard.mjs --codex partyline-core" },
+		{ ...managed, command: managed.command + " --custom" },
+	];
+	settings.hooks.PreToolUse[0].hooks.push(...custom);
+	writeFileSync(file, JSON.stringify(settings));
+	install("--uninstall", url);
+	install("--codex", url);
+	assert.ok(existsSync(join(home, "partyline", "room-guard.mjs")));
+	for (const groups of Object.values(read().hooks)) {
+		assert.match(groups.at(-1).hooks[0].command, /--codex partyline---codex partyline---uninstall partyline-core$/);
+	}
+	assert.deepEqual(read().hooks.PreToolUse[0].hooks, custom);
+	install("--uninstall");
+	assert.deepEqual(read().hooks.PreToolUse, [{ matcher: ".*", hooks: custom }]);
+});
+
 test("Codex refuses a conflicting hook name before registering a team", (t) => {
 	const { home, install } = setup(t);
 	const file = join(home, "servers.json");
@@ -47,8 +70,13 @@ test("Codex rewrites only its registered room reads, weighs patches and resets o
 	assert.equal(pre("Bash", { command: "git status" }), null);
 	const patch = (path) =>
 		pre("apply_patch", { command: "*** Begin Patch\n*** Add File: " + path + "\n+sample\n*** End Patch" });
-	assert.match(patch("README.md").systemMessage, /acting on/);
-	assert.equal(patch(join(home, "config.toml")).hookSpecificOutput.permissionDecision, "deny");
+	assert.match(patch("README.md").systemMessage, /acting on.*README\.md/);
+	const blocked = patch(join(home, "config.toml")).hookSpecificOutput;
+	assert.equal(blocked.permissionDecision, "deny");
+	assert.match(blocked.permissionDecisionReason, /config\.toml/);
+	const log = readFileSync(join(home, "partyline", "log.jsonl"), "utf8");
+	assert.match(log, /config\.toml/);
+	assert.doesNotMatch(log, /\+sample/);
 	assert.equal(pre("mcp__partyline_core__list_tasks", { room }).hookSpecificOutput.permissionDecision, "allow");
 	hook("UserPromptSubmit", { prompt: "Thanks" });
 	assert.equal(patch("README.md"), null);
@@ -61,7 +89,9 @@ test("Codex patch decisions include move destinations and reject unreadable inpu
 	};
 	const command =
 		"*** Begin Patch\n*** Add File: new\n+test\n*** Update File: original\n*** Move to: final\n*** End Patch";
-	assert.equal(weighPatch(command, "/work", weigh).weight, "approve");
+	const decision = weighPatch(command, "/work", weigh);
+	assert.equal(decision.weight, "approve");
+	assert.equal(decision.file_path, "final");
 	assert.deepEqual(calls, ["new", "original", "final"]);
 	assert.equal(weighPatch(undefined, "/work", weigh).weight, "approve");
 });

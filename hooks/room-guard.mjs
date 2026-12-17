@@ -815,7 +815,7 @@ async function main() {
 						? (await import("./codex.mjs")).weighPatch(input.tool_input?.command, input.cwd, weigh)
 						: weigh(toolName, input.tool_input, input.cwd);
 				({ weight, guarded } = decision);
-				action = describe(toolName, input.tool_input);
+				action = describe(toolName, decision.file_path ? decision : input.tool_input);
 			} catch (error) {
 				// Fail closed: if the guard can't tell whether the session read a room, or throws while
 				// weighing one that did, deny rather than let an unweighed action run.

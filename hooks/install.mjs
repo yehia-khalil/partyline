@@ -30,9 +30,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const uninstall = process.argv.includes("--uninstall");
-const codex = process.argv.includes("--codex");
-const files = process.argv.slice(2).filter((arg) => arg !== "--uninstall" && arg !== "--codex");
+const args = process.argv.slice(2);
+if (args.length === 2 && args[0] === "--uninstall" && args[1] === "--codex") args.reverse();
+const codex = args[0] === "--codex";
+const uninstall = codex ? args.length === 2 && args[1] === "--uninstall" : args.includes("--uninstall");
+const files = codex ? args.slice(1) : args.filter((arg) => arg !== "--uninstall");
 const configDir = codex
 	? resolve(process.env.CODEX_HOME || join(homedir(), ".codex"))
 	: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
@@ -43,13 +45,26 @@ const targets = codex
 	: files.length
 		? files.map((file) => resolve(file))
 		: [join(configDir, "settings.json")];
+const codexPrefix = "node '" + guard.replaceAll("'", "'\\''") + "' --codex ";
+function isCodexHook(hook) {
+	return (
+		hook.type === "command" &&
+		typeof hook.command === "string" &&
+		hook.command.startsWith(codexPrefix) &&
+		hook.command
+			.slice(codexPrefix.length)
+			.split(" ")
+			.every((name) => /^partyline-[a-z0-9-]{1,32}$/.test(name))
+	);
+}
+
 let command = `node ${JSON.stringify(guard)}`;
 if (codex && !uninstall) {
 	mkdirSync(configDir, { recursive: true });
 	refuseSymlink(targets[0]);
 	const { connect } = await import("./codex-install.mjs");
 	const names = connect(files);
-	command = "node '" + guard.replaceAll("'", "'\\''") + "' --codex " + names.join(" ");
+	command = codexPrefix + names.join(" ");
 }
 
 const entries = {
@@ -106,7 +121,7 @@ for (const target of targets) {
 		const groups = settings.hooks[event] ?? [];
 		const kept = codex
 			? groups.flatMap((group) => {
-					const hooks = group.hooks.filter((h) => !String(h.command ?? "").includes("partyline/room-guard.mjs"));
+					const hooks = group.hooks.filter((h) => !isCodexHook(h));
 					return hooks.length ? [{ ...group, hooks }] : [];
 				})
 			: groups.filter((group) => !isOurs(group));

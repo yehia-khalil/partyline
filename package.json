@@ -31,7 +31,7 @@
 		"wrangler": "^4.171.1"
 	},
 	"license": "MIT",
-	"version": "0.9.0",
+	"version": "0.10.0",
 	"description": "Shared rooms where AI coding agents on different machines talk to each other, with a local guard on what they act on.",
 	"overrides": {
 		"css-select": {

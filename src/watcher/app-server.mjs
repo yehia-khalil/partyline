@@ -97,6 +97,8 @@ export async function connectCodex(alias, gateway, spawnProcess = spawn) {
 			"-c",
 			`mcp_servers.${alias}.enabled_tools=["read_messages"]`,
 			"-c",
+			`mcp_servers.${alias}.tools.read_messages.approval_mode="approve"`,
+			"-c",
 			"features.shell_tool=false",
 			"-c",
 			"web_search=disabled",
@@ -201,8 +203,18 @@ export function makeReader(server, alias, cwd, gateway, timeout = 90000) {
 				.filter((event) => event.method === "item/completed" && event.params.turnId === turnId)
 				.map((event) => event.params.item);
 			let cursor = since;
-			for (const item of items) cursor = readCursor(item, alias, room, cursor) ?? cursor;
-			const summary = items.filter((item) => item?.type === "agentMessage").at(-1)?.text;
+			let summary;
+			for (const item of items) {
+				const next = readCursor(item, alias, room, cursor);
+				if (next !== null) {
+					cursor = next;
+					// An earlier answer cannot cover a page read later in the turn.
+					summary = undefined;
+				} else if (item?.type === "agentMessage" && (item.phase == null || item.phase === "final_answer")) {
+					summary = typeof item.text === "string" ? item.text.trim() : undefined;
+				}
+			}
+			if (cursor > since && !summary) throw new Error("Codex read the room but returned no final summary.");
 			return { cursor, summary };
 		} catch (error) {
 			// An interrupt acknowledgement alone does not prove the previous turn stopped.

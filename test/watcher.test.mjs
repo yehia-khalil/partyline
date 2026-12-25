@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import WebSocket from "ws";
 import { openGateway } from "../src/watcher/gateway.mjs";
-import { AppServer, makeReader, readCursor } from "../src/watcher/app-server.mjs";
+import { AppServer, connectCodex, makeReader, readCursor } from "../src/watcher/app-server.mjs";
 import { RoomQueue, RoomTickets, notice } from "../src/watcher/rooms.mjs";
 import { watch } from "../src/watcher/watch.mjs";
 
@@ -426,4 +426,63 @@ test("abort releases a closing room even if its read has stalled", async () => {
 	gate.resolve({ cursor: 1 });
 	await delay(0);
 	assert.deepEqual(summaries, []);
+});
+
+test("only the scoped read tool is preapproved in the watcher process", async () => {
+	const { PassThrough } = await import("node:stream");
+	const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} });
+	child.stdin.on("data", (line) => {
+		const { id, method } = JSON.parse(line);
+		if (id)
+			child.stdout.write(JSON.stringify({ id, result: method === "initialize" ? {} : inventory("local") }) + "\n");
+	});
+	const server = await connectCodex(alias, { bind: () => "local", secret: "temporary" }, (_, args, options) => {
+		assert.deepEqual(
+			args.filter((arg) => arg.includes("approval")),
+			['mcp_servers.partyline-core.tools.read_messages.approval_mode="approve"'],
+		);
+		assert.ok(args.includes('mcp_servers.partyline-core.enabled_tools=["read_messages"]'));
+		assert.equal(options.env.PARTYLINE_CORE_TOKEN, "temporary");
+		return child;
+	});
+	server.close();
+});
+
+test("missing, blank, partial and stale summaries pause the room without advancing", async () => {
+	const read = item(A, 0, 1);
+	const answer = { type: "agentMessage", phase: "final_answer", text: "First page" };
+	for (const items of [
+		[read],
+		[read, { ...answer, text: " \n " }],
+		[read, { ...answer, phase: "commentary" }],
+		[read, { ...answer, phase: "partial_answer" }],
+		[answer, read],
+		[read, answer, item(A, 1, 2)],
+	]) {
+		const server = new EventEmitter();
+		server.call = async (method) => {
+			if (method === "thread/start") return { thread: { id: "t" } };
+			if (method === "mcpServerStatus/list") return inventory("local");
+			for (const item of items)
+				server.emit("notice", { method: "item/completed", params: { threadId: "t", turnId: "u", item } });
+			server.emit("notice", {
+				method: "turn/completed",
+				params: { threadId: "t", turn: { id: "u", status: "completed" } },
+			});
+			return { turn: { id: "u" } };
+		};
+		const errors = [],
+			summaries = [];
+		const queue = new RoomQueue(makeReader(server, alias, "/tmp", { bind: () => "local" }), {
+			debounce: 1,
+			onError: (_, error) => errors.push(error),
+			onSummary: (_, text) => summaries.push(text),
+		});
+		queue.add(A, 0);
+		queue.push(A, 1);
+		await queue.finish(A, new AbortController().signal);
+		assert.equal(queue.cursor(A), 0);
+		assert.deepEqual(summaries, []);
+		assert.match(errors[0].message, /no final summary/);
+	}
 });

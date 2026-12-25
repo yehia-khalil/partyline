@@ -136,7 +136,7 @@ async function main() {
 			? async ({ through }) => ({ cursor: through, summary: `notice through #${through}` })
 			: makeReader(codex, alias, cwd, gateway);
 		const queue = new RoomQueue(run, {
-			onSummary: (room, summary) => console.log(`[${room}] ${safe(summary ?? "Room read verified.")}`),
+			onSummary: (room, summary) => console.log(`[${room}] ${safe(summary)}`),
 			onError: (room, error) => {
 				console.error(`[${room}] paused: ${safe(error.message)}`);
 				process.exitCode = 1;

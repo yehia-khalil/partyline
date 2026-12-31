@@ -27,8 +27,8 @@
 		"preact": "^11.3.0",
 		"prettier": "3.10.3",
 		"typescript": "^7.1.2",
-		"vite": "^8.4.5",
-		"wrangler": "^4.176.2"
+		"vite": "^8.4.6",
+		"wrangler": "^4.177.0"
 	},
 	"license": "MIT",
 	"version": "0.11.0",
